@@ -5,6 +5,7 @@ use crate::{
     core::PollinationCore,
     node_info::{NodeInfo, NodeStatus},
 };
+use treeclocks::IdTree;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use std::{
@@ -14,8 +15,9 @@ use std::{
 
 pub struct PollinationNode<A> {
     own_info: NodeInfo<A>,
-    origin: OriginHash,
+    id: (OriginHash, IdTree),
     cores: HashMap<OriginHash, PollinationCore<A>>,
+    dead_origins: Vec<OriginHash>,
 }
 
 impl<A> PollinationNode<A>
@@ -30,12 +32,15 @@ where
         cores.insert(origin, core);
         Self {
             own_info,
-            origin,
+            id: (origin, IdTree::One),
             cores,
+            dead_origins: vec![],
         }
     }
 
     pub fn handle_message(&mut self, message: NodeMessage<A>) -> Option<NodeMessage<A>> {
+        for core_msg in message.core_msgs {
+        }
         todo!()
     }
 }
@@ -43,5 +48,7 @@ where
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct NodeMessage<A> {
     pub uuid: Uuid,
-    cores: Vec<CoreMessage<A>>,
+    core_msgs: Vec<CoreMessage<A>>,
+    req_join: Option<OriginHash>,
+    dead_origin: Vec<OriginHash>,
 }

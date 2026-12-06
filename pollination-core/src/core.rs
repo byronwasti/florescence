@@ -17,10 +17,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PollinationCore<A> {
-    id: IdTree,
-    core_map: ItcMap<NodeInfo<A>>,
     origin_hash: OriginHash,
-    own_info: NodeInfo<A>,
+    core_map: ItcMap<NodeInfo<A>>,
 }
 
 impl<A> PollinationCore<A> {
@@ -44,35 +42,15 @@ where
         core_map.insert(id.clone(), own_info.clone());
         let origin_hash = OriginHash::from_membership_hash(MembershipHash::from_itc_map(&core_map));
         Self {
-            id,
             core_map,
             origin_hash,
-            own_info,
         }
-    }
-
-    pub fn addr(&self) -> &A {
-        &self.own_info.addr
     }
 
     pub fn timestamp(&self) -> &EventTree {
         self.core_map.timestamp()
     }
 
-    pub fn id(&self) -> &IdTree {
-        &self.id
-    }
-
-    pub fn uuid(&self) -> Uuid {
-        self.own_info.uuid
-    }
-
-    /// For diagnostic purposes
-    pub fn own_info(&self) -> &NodeInfo<A> {
-        &self.own_info
-    }
-
-    /// For diagnostic purposes
     pub fn core_map(&self) -> &ItcMap<NodeInfo<A>> {
         &self.core_map
     }
@@ -90,24 +68,6 @@ where
             .map(|(_, n)| n.uuid)
             .collect::<HashSet<_>>();
         unique_count.len()
-    }
-
-    /// Increment the logical timestamp associated with this nodes data.
-    #[tracing::instrument(skip_all)]
-    pub fn increment(&mut self) {
-        let _removals = self.increment_inner();
-
-        //assert_eq!(removals.len(), 1);
-    }
-
-    // Unchecked `increment()` for use with recycling logic
-    fn increment_inner(&mut self) -> Vec<(IdTree, NodeInfo<A>)> {
-        self.own_info.timestamp += 1;
-        let removals = self.insert(self.id.clone(), self.own_info().clone());
-        for (id, data) in &removals {
-            debug!("Removing {id} value={data}")
-        }
-        removals
     }
 
     // Insert value at IdTree location, returning removed IdTrees and their values.
@@ -152,18 +112,13 @@ where
 
     /** Message Handling **/
 
-    #[tracing::instrument(skip_all,fields(id=?self.addr()))]
+    #[tracing::instrument(skip_all)]
     pub fn handle_message(
         &mut self,
         message: CoreMessage<A>,
     ) -> Option<CoreMessage<A>> {
-        find_first_valid_id(&self.core_map, self.uuid()).expect("Self to exist");
-
         // TODO: core_map can be incomplete; definitely need a cache system or something
         assert!(self.core_map.is_complete());
-
-        // TODO: Is there a better place this should go? I feel like in-line is totally fine
-        self.recycle();
 
         let Some(patch) = message.patch else {
             return self.handle_no_patch_message(message);
@@ -217,18 +172,6 @@ where
         }
     }
 
-    #[tracing::instrument(skip_all)]
-    fn handle_request_membership_message(
-        &mut self,
-        message: CoreMessage<A>,
-    ) -> Option<CoreMessage<A>> {
-        if self.add_peers_from_patch(message.patch.expect("Patch should be present")) {
-            Some(self.heartbeat_message())
-        } else {
-            Some(self.full_update_message())
-        }
-    }
-
     /** Misc. Helper methods **/
 
     #[tracing::instrument(skip_all)]
@@ -268,7 +211,7 @@ where
     }
 
     /// Returns whether or not peers were added
-    fn add_peers_from_patch(&mut self, patch: Patch<NodeInfo<A>>) -> bool {
+    pub fn add_peers_from_patch(&mut self, own_id: &IdTree, patch: Patch<NodeInfo<A>>) -> Option<IdTree> {
         // TODO: Efficiency
         let peer_map = ItcMap::from_patch(patch);
 
@@ -282,66 +225,45 @@ where
             peers.push(node.clone());
         }
 
-        let prev_timestamp = self.timestamp().clone();
-        let prev_id = self.id().clone();
         if peers.is_empty() {
             info!("No peers to add");
-            false
+            None
         } else {
             info!("Peers to add; sending provide member message");
-            self.add_peers(peers);
-            info!(
-                "prev_id={prev_id} prev_ts={prev_timestamp} new_ts={}",
-                self.timestamp()
-            );
-            // TODO: This assert doesn't work but it does point to an optimization.
-            // Raising the timestamp individually is less efficient than incrementing it for all at
-            // once (more fill opportunities when its all together). Given Ideal IDs there should be
-            // no problem with this.
-            //assert_eq!(self.timestamp(), &prev_timestamp.event(&prev_id));
-            true
+            Some(self.add_peers(own_id, peers))
         }
     }
 
     // Evenly divide the Self address space and distribute to peers. Then, assign every nodes
     // information to the map.
-    fn add_peers(&mut self, mut peers: Vec<NodeInfo<A>>) {
-        info!("Adding {} peers: {peers:?}", peers.len());
-        debug!("Starting id={} ts={}", self.id(), self.timestamp());
-        let mut new_ids = self.id.clone().fork_many(peers.len() + 1);
-        self.id = new_ids[0].clone();
-        self.increment();
-        debug!("new_id={} new_ts={}", self.id(), self.timestamp());
-        //self.insert(new_ids[0].clone(), self.own_info.clone());
+    fn add_peers(&mut self, own_id: &IdTree, mut peers: Vec<NodeInfo<A>>) -> IdTree {
+        let mut new_ids = own_id.clone().fork_many(peers.len() + 1);
+        let return_id = new_ids[0].clone();
 
         assert_eq!(new_ids.len(), peers.len() + 1);
 
         for (new_id, info) in new_ids.drain(1..).zip(peers.drain(..)) {
             let removals = self.insert(new_id.clone(), info);
-            debug!("peer_id={new_id} new_ts={}", self.timestamp());
-            debug!("Removing {} ids: {:?}", removals.len(), &removals);
             // There should be no removals, as inserting our own info should have removed ourselves
             // already.
             assert!(removals.is_empty());
         }
+
+        return_id
     }
 
     /* Recycling */
 
-    pub fn recycle(&mut self) -> bool {
-        self.recycle_duplicate_self();
-        let res = self.recycle_dead_peers();
-        // TODO: Map is allowed to be incomplete, but maybe we check that it isn't made
-        // more incomplete by this?
-        //assert!(self.core_map.is_complete());
-        res
+    pub fn recycle(&mut self, uuid: Uuid, own_id: &IdTree) -> Option<IdTree> {
+        self.recycle_duplicate_self(uuid, own_id);
+        self.recycle_dead_peers(own_id)
     }
 
-    fn recycle_duplicate_self(&mut self) {
+    fn recycle_duplicate_self(&mut self, uuid: Uuid, own_id: &IdTree) {
         let mut to_remove = vec![];
 
         for (id, value) in self.core_map.iter() {
-            if value.uuid == self.uuid() && id != self.id() && value.status != NodeStatus::Dead {
+            if value.uuid == uuid && id != own_id && value.status != NodeStatus::Dead {
                 to_remove.push((id.clone(), value.clone()));
             }
         }
@@ -354,7 +276,7 @@ where
     }
 
     #[tracing::instrument(skip(self))]
-    fn recycle_dead_peers(&mut self) -> bool {
+    fn recycle_dead_peers(&mut self, own_id: &IdTree) -> Option<IdTree> {
         info!("Recycling old IDs");
         let dead_peers: Option<IdTree> = self
             .core_map
@@ -369,19 +291,16 @@ where
             .reduce(|acc, id| acc.join(id));
 
         let Some(dead_peers) = dead_peers else {
-            return false;
+            return None;
         };
 
         info!("Dead peers, attempting to recycle");
-        let new_id = crate::recycling::recycle_ids(self.id.clone(), dead_peers);
-        if self.id != new_id {
+        let new_id = crate::recycling::recycle_ids(own_id.clone(), dead_peers);
+        if *own_id != new_id {
             info!("Old IDs recycled, new_id={new_id}");
-            self.id = new_id;
-            self.increment_inner();
-            info!("New timestamp: {}", self.timestamp());
-            true
+            Some(new_id)
         } else {
-            false
+            None
         }
     }
 }
@@ -406,11 +325,8 @@ impl<A: std::fmt::Debug> std::fmt::Display for PollinationCore<A> {
 
         write!(
             f,
-            "{:?}::{} timestamp={}, id={}, membership_hash={:?}, map={}",
-            self.own_info.addr,
-            self.own_info.uuid,
+            "timestamp={}, membership_hash={:?}, map={}",
             self.core_map.timestamp(),
-            self.id,
             self.membership_hash(),
             map,
         )
