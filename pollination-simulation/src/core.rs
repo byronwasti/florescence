@@ -33,7 +33,7 @@ impl SimulatedPollinationCore {
 
 impl Simulee for SimulatedPollinationCore {
     type Config = PollinationConfig;
-    type Message = PollinationMessage<NodeIndex>;
+    type Message = CoreMessage<NodeIndex>;
     type HistoricalEvent = PollinationEvent<NodeIndex>;
 
     fn new<R: Rng + ?Sized>(rng: &mut R, _config: &Config<Self::Config>, id: NodeIndex) -> Self {

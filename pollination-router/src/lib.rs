@@ -1,4 +1,4 @@
-use pollination::{PollinationCore, PollinationMessage};
+use pollination::{PollinationCore, CoreMessage};
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
@@ -42,8 +42,8 @@ where
     pub fn handle_message(
         &mut self,
         peer_addr: A,
-        peer_msg: PollinationMessage<A>,
-    ) -> Vec<(A, PollinationMessage<A>)> {
+        peer_msg: CoreMessage<A>,
+    ) -> Vec<(A, CoreMessage<A>)> {
         self.peer_tracker.receive(peer_msg.uuid);
         if let Some(msg) = self.core.handle_message(peer_msg) {
             vec![(peer_addr, msg)]
@@ -52,7 +52,7 @@ where
         }
     }
 
-    pub fn heartbeat(&mut self) -> Vec<(A, PollinationMessage<A>)> {
+    pub fn heartbeat(&mut self) -> Vec<(A, CoreMessage<A>)> {
         self.core.increment();
         let msg = self.core.heartbeat_message();
 

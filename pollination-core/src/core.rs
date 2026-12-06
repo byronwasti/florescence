@@ -1,6 +1,6 @@
 use crate::{
     membership_hash::MembershipHash,
-    message::PollinationMessage,
+    message::CoreMessage,
     node_info::{NodeInfo, NodeStatus},
     origin_hash::OriginHash,
 };
@@ -21,8 +21,6 @@ pub struct PollinationCore<A> {
     core_map: ItcMap<NodeInfo<A>>,
     origin_hash: OriginHash,
     own_info: NodeInfo<A>,
-    // TODO: This is pretty gross, but necessary
-    prev_store: HashMap<OriginHash, (IdTree, u64)>,
 }
 
 impl<A> PollinationCore<A> {
@@ -40,8 +38,7 @@ impl<A> PollinationCore<A>
 where
     A: Clone + for<'a> Deserialize<'a> + Serialize + Debug + PartialEq,
 {
-    pub fn new(uuid: Uuid, addr: A) -> Self {
-        let own_info = NodeInfo::new(uuid, addr);
+    pub fn new(own_info: NodeInfo<A>) -> Self {
         let id = IdTree::One;
         let mut core_map = ItcMap::new();
         core_map.insert(id.clone(), own_info.clone());
@@ -51,7 +48,6 @@ where
             core_map,
             origin_hash,
             own_info,
-            prev_store: HashMap::new(),
         }
     }
 
@@ -125,44 +121,32 @@ where
     /** Messages **/
 
     #[tracing::instrument(skip_all)]
-    pub fn heartbeat_message(&self) -> PollinationMessage<A> {
+    pub fn heartbeat_message(&self) -> CoreMessage<A> {
         info!("Heartbeat message");
-        PollinationMessage {
-            uuid: self.own_info.uuid,
-            id: self.id.clone(),
+        CoreMessage {
             timestamp: self.core_map.timestamp().clone(),
             origin_hash: self.origin_hash(),
             membership_hash: self.membership_hash(),
             unique_count: self.unique_count(),
             patch: None,
-            full_patch: false,
-            new_membership: false,
         }
     }
 
     // NOTE: Degrades to be heartbeat_message() if the timestamps are equal
     #[tracing::instrument(skip_all, fields(timestamp))]
-    fn update_message(&self, timestamp: &EventTree) -> PollinationMessage<A> {
+    fn update_message(&self, timestamp: &EventTree) -> CoreMessage<A> {
         info!("Update message");
         let mut msg = self.heartbeat_message();
         msg.patch = self.core_map.diff(timestamp);
         msg
     }
 
-    #[tracing::instrument(skip_all)]
-    fn full_update_message(&self) -> PollinationMessage<A> {
+    // NOTE: Degrades to be heartbeat_message() if the timestamps are equal
+    #[tracing::instrument(skip_all, fields(timestamp))]
+    fn full_update_message(&self) -> CoreMessage<A> {
         info!("Full update message");
-        let mut msg = self.update_message(&EventTree::new());
-        msg.full_patch = true;
-        msg
-    }
-
-    #[tracing::instrument(skip(self))]
-    fn request_membership_message(&self) -> PollinationMessage<A> {
-        info!("Request membership message");
-        // Include all of our peers to be included as well
-        let mut msg = self.full_update_message();
-        msg.new_membership = true;
+        let mut msg = self.heartbeat_message();
+        msg.patch = self.core_map.diff(&EventTree::new());
         msg
     }
 
@@ -171,64 +155,38 @@ where
     #[tracing::instrument(skip_all,fields(id=?self.addr()))]
     pub fn handle_message(
         &mut self,
-        message: PollinationMessage<A>,
-    ) -> Option<PollinationMessage<A>> {
-        debug!("SELF_DUMP={}", self);
-        info!("Message from={}, ItcId={}", message.uuid, message.id);
-        info!(
-            "Self Origin={:?} timestamp={}",
-            self.origin_hash(),
-            self.timestamp()
-        );
-        info!(
-            "Message Origin={:?} timestamp={}",
-            message.origin_hash, message.timestamp
-        );
-        debug!("MESSAGE_DUMP={}", message);
+        message: CoreMessage<A>,
+    ) -> Option<CoreMessage<A>> {
         find_first_valid_id(&self.core_map, self.uuid()).expect("Self to exist");
 
         // TODO: core_map can be incomplete; definitely need a cache system or something
-        //assert!(self.core_map.is_complete());
+        assert!(self.core_map.is_complete());
 
         // TODO: Is there a better place this should go? I feel like in-line is totally fine
         self.recycle();
-
-        if message.origin_hash != self.origin_hash() {
-            return self.handle_origin_mismatch_message(message);
-        }
 
         let Some(patch) = message.patch else {
             return self.handle_no_patch_message(message);
         };
 
-        if self.apply_patch(patch) {
-            match self.timestamp().partial_cmp(&message.timestamp) {
-                Some(Ordering::Greater) | None => Some(self.update_message(&message.timestamp)),
-                Some(Ordering::Equal) => {
-                    if self.membership_hash() != message.membership_hash {
-                        Some(self.full_update_message())
-                    } else {
-                        None
-                    }
-                }
-                Some(Ordering::Less) => {
-                    error!(
-                        "Incomplete update. {} != {}",
-                        self.timestamp(),
-                        message.timestamp
-                    );
-                    panic!("Timestamp is less than message timestamp; patch was incomplete");
+        self.apply_patch(patch);
+
+        match self.timestamp().partial_cmp(&message.timestamp) {
+            Some(Ordering::Greater) | None => Some(self.update_message(&message.timestamp)),
+            Some(Ordering::Equal) => {
+                if self.membership_hash() != message.membership_hash {
+                    Some(self.full_update_message())
+                } else {
+                    None
                 }
             }
-        } else {
-            // We only reject the patch when `Self` is overwritten. The membership_hash must be
-            // inequal, as we never have a ItcMap without ourselves in it
-            // TODO: This assert catches something every now and then
-            //assert_ne!(message.membership_hash, self.membership_hash());
-            if message.membership_hash > self.membership_hash() {
-                Some(self.request_membership_message())
-            } else {
-                Some(self.full_update_message())
+            Some(Ordering::Less) => {
+                error!(
+                    "Incomplete update. {} != {}",
+                    self.timestamp(),
+                    message.timestamp
+                );
+                panic!("Timestamp is less than message timestamp; patch was incomplete");
             }
         }
     }
@@ -236,8 +194,8 @@ where
     #[tracing::instrument(skip_all)]
     fn handle_no_patch_message(
         &self,
-        message: PollinationMessage<A>,
-    ) -> Option<PollinationMessage<A>> {
+        message: CoreMessage<A>,
+    ) -> Option<CoreMessage<A>> {
         match self.timestamp().partial_cmp(&message.timestamp) {
             Some(Ordering::Greater) | None => {
                 // We have some information peer doesn't have; sync before doing anything
@@ -260,39 +218,10 @@ where
     }
 
     #[tracing::instrument(skip_all)]
-    fn handle_origin_mismatch_message(
-        &mut self,
-        message: PollinationMessage<A>,
-    ) -> Option<PollinationMessage<A>> {
-        match message.unique_count.cmp(&self.unique_count()) {
-            Ordering::Less => {
-                if message.new_membership {
-                    self.handle_request_membership_message(message)
-                } else {
-                    Some(self.heartbeat_message())
-                }
-            }
-            Ordering::Equal => {
-                if message.origin_hash > self.origin_hash() {
-                    self.handle_take_new_origin(message)
-                } else {
-                    if message.new_membership {
-                        self.handle_request_membership_message(message)
-                    } else {
-                        Some(self.heartbeat_message())
-                    }
-                }
-            }
-            Ordering::Greater => self.handle_take_new_origin(message),
-        }
-    }
-
-    #[tracing::instrument(skip_all)]
     fn handle_request_membership_message(
         &mut self,
-        message: PollinationMessage<A>,
-    ) -> Option<PollinationMessage<A>> {
-        assert!(message.full_patch);
+        message: CoreMessage<A>,
+    ) -> Option<CoreMessage<A>> {
         if self.add_peers_from_patch(message.patch.expect("Patch should be present")) {
             Some(self.heartbeat_message())
         } else {
@@ -300,70 +229,13 @@ where
         }
     }
 
-    #[tracing::instrument(skip_all)]
-    fn handle_take_new_origin(
-        &mut self,
-        message: PollinationMessage<A>,
-    ) -> Option<PollinationMessage<A>> {
-        if !message.full_patch {
-            Some(self.request_membership_message())
-        } else {
-            let new_core = ItcMap::from_patch(message.patch.expect("Expected patch to be present"));
-            if let Some(new_id) = find_first_valid_id(&new_core, self.uuid()) {
-                // TODO: Also add any new peers at this point
-                let peers_missing: Vec<_> = {
-                    let s: HashSet<Uuid> = new_core.iter().map(|(_, n)| n.uuid).collect();
-                    self.core_map
-                        .iter()
-                        .filter_map(|(_, n)| {
-                            if !s.contains(&n.uuid) {
-                                Some(n.to_owned())
-                            } else {
-                                None
-                            }
-                        })
-                        .collect()
-                };
-
-                let value = self.timestamp().clone().get(self.id()).max();
-                self.prev_store
-                    .insert(self.origin_hash, (self.id.clone(), value));
-                self.id = new_id;
-                self.core_map = new_core;
-                self.origin_hash = message.origin_hash;
-                let old_timestamp = self.timestamp().clone();
-
-                // Use old max value iff it overlaps
-                if let Some((remembered_id, val)) = self.prev_store.get(&self.origin_hash())
-                    && self.id.contains(remembered_id)
-                {
-                    self.id = remembered_id.clone();
-                    let ts = self.timestamp();
-                    let new_ts = ts.clone().join(self.id.set_value(*val));
-                    self.core_map.set_timestamp(new_ts);
-                }
-
-                self.add_peers(peers_missing);
-                //self.increment();
-                assert_ne!(self.timestamp(), &old_timestamp);
-                Some(self.update_message(&message.timestamp))
-            } else {
-                Some(self.request_membership_message())
-            }
-        }
-    }
-
     /** Misc. Helper methods **/
 
     #[tracing::instrument(skip_all)]
-    fn apply_patch(&mut self, patch: Patch<NodeInfo<A>>) -> bool {
+    fn apply_patch(&mut self, patch: Patch<NodeInfo<A>>) {
         let own_map_tree = self.core_map.to_itc_map_tree();
-        debug!("Own map tree: {own_map_tree:?}");
-        debug!("Peer Patch: {patch}");
         let peer_map = ItcMap::from_patch(patch);
-        debug!("Peer map: {peer_map}");
         let peer_map_tree = peer_map.to_itc_map_tree();
-        debug!("Peer map tree: {peer_map_tree:?}");
         let mut outcome = crate::apply_patch::apply_patch(&own_map_tree, &peer_map_tree);
 
         let mut all_ids = IdTree::zero();
@@ -372,32 +244,6 @@ where
             .drain(..)
             .map(|(id, val)| (id, val.clone()))
             .collect::<Vec<_>>();
-
-        let overlap = inserts.iter().any(|(id, _)| {
-            //debug!("Comparing {id} with {}", self.id());
-            id.overlaps(self.id())
-        });
-
-        if overlap {
-            return false;
-            /*
-            let update_to_self = inserts
-                .iter()
-                .map(|(id, n)| (id, n.uuid, n.status))
-                .find(|(id, uuid, status)| *uuid == self.uuid() && *status == NodeStatus::Healthy);
-            if let Some((new_id, uuid, status)) = update_to_self {
-                assert_eq!(uuid, self.uuid());
-
-                if new_id == self.id() {
-                    warn!("Self upsert, this isn't usual");
-                } else {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-            */
-        }
 
         for (id, val) in inserts.drain(..) {
             debug!("Insert id={id} value={val}");
@@ -419,8 +265,6 @@ where
         if !self.core_map.is_complete() {
             error!("Core_map is incomplete after patch; will crash");
         }
-
-        true
     }
 
     /// Returns whether or not peers were added

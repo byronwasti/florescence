@@ -8,7 +8,7 @@ use egui::{
 use egui_plot::{HoverPosition, Legend, Line, Plot, PlotPoints};
 use pollination_simulation::{
     router::{
-        NodeInfo, PollinationConfig, PollinationCore, PollinationEvent, PollinationMessage,
+        NodeInfo, PollinationConfig, PollinationCore, PollinationEvent, CoreMessage,
         SimulatedRouter,
     },
     treeclocks::ItcMap,
@@ -492,7 +492,7 @@ fn draw_node_mapping(ui: &mut Ui, core_map: &ItcMap<NodeInfo<NodeIndex>>) {
     };
 }
 
-fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<PollinationMessage<NodeIndex>>>) {
+fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<CoreMessage<NodeIndex>>>) {
     let Some(msg) = msg else {
         ui.label("None");
         return;
@@ -506,7 +506,7 @@ fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<PollinationMessage<NodeIndex>>
     });
 }
 
-fn draw_msg(ui: &mut egui::Ui, msg: &PollinationMessage<NodeIndex>) {
+fn draw_msg(ui: &mut egui::Ui, msg: &CoreMessage<NodeIndex>) {
     ui.label(format!("Uuid: {}", msg.uuid));
     ui.label(format!("IdTree: {}", msg.id));
     ui.label(format!("Timestamp: {}", msg.timestamp));

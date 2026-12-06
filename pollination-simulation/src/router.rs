@@ -35,7 +35,7 @@ impl SimulatedRouter {
 
 impl Simulee for SimulatedRouter {
     type Config = PollinationConfig;
-    type Message = PollinationMessage<NodeIndex>;
+    type Message = CoreMessage<NodeIndex>;
     type HistoricalEvent = PollinationEvent<NodeIndex>;
 
     fn new<R: Rng + ?Sized>(rng: &mut R, config: &Config<Self::Config>, id: NodeIndex) -> Self {

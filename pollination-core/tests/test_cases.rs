@@ -1,4 +1,4 @@
-use pollination::{PollinationCore, PollinationMessage};
+use pollination::{PollinationCore, CoreMessage};
 use tracing::info;
 
 #[test]
@@ -11,7 +11,7 @@ fn test_case_1() {
         serde_json::from_str(include_str!("tc2_node.json")).expect("Unparseable");
     let n0 = n.clone();
 
-    let mut m: PollinationMessage<u64> =
+    let mut m: CoreMessage<u64> =
         serde_json::from_str(include_str!("tc2_msg.json")).expect("Unparseable");
 
     info!("{}", n.id());
