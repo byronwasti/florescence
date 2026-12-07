@@ -30,6 +30,10 @@ impl<A> PollinationCore<A> {
     pub fn origin_hash(&self) -> OriginHash {
         self.origin_hash
     }
+
+    pub fn override_origin_hash(&mut self, origin_hash: OriginHash) {
+        self.origin_hash = origin_hash;
+    }
 }
 
 impl<A> PollinationCore<A>
@@ -40,11 +44,19 @@ where
         let id = IdTree::One;
         let mut core_map = ItcMap::new();
         core_map.insert(id.clone(), own_info.clone());
-        let origin_hash = OriginHash::from_membership_hash(MembershipHash::from_itc_map(&core_map));
+        let origin_hash = OriginHash::from_uuid(own_info.uuid);
         Self {
             core_map,
             origin_hash,
         }
+    }
+
+    pub fn from_msg(message: CoreMessage<A>) -> Option<Self> {
+        let core_map = ItcMap::from_patch(message.patch?);
+        Some(Self {
+            core_map,
+            origin_hash: message.origin_hash,
+        })
     }
 
     pub fn timestamp(&self) -> &EventTree {
@@ -55,9 +67,10 @@ where
         &self.core_map
     }
 
-    pub fn get_peer(&self, uuid: Uuid) -> Option<&NodeInfo<A>> {
+    pub fn get_peer(&self, uuid: Uuid) -> Option<(IdTree, &NodeInfo<A>)> {
         let id = find_first_valid_id(&self.core_map, uuid)?;
-        self.core_map.get(&id)
+        let res = self.core_map.get(&id)?;
+        Some((id, res))
     }
 
     pub fn unique_count(&self) -> usize {
@@ -71,7 +84,7 @@ where
     }
 
     // Insert value at IdTree location, returning removed IdTrees and their values.
-    fn insert(&mut self, id: IdTree, value: NodeInfo<A>) -> Vec<(IdTree, NodeInfo<A>)> {
+    pub fn insert(&mut self, id: IdTree, value: NodeInfo<A>) -> Vec<(IdTree, NodeInfo<A>)> {
         let prev_ts = self.timestamp().clone();
         let removals = self.core_map.insert(id, value);
         assert_ne!(&prev_ts, self.timestamp());
@@ -94,7 +107,7 @@ where
 
     // NOTE: Degrades to be heartbeat_message() if the timestamps are equal
     #[tracing::instrument(skip_all, fields(timestamp))]
-    fn update_message(&self, timestamp: &EventTree) -> CoreMessage<A> {
+    pub fn update_message(&self, timestamp: &EventTree) -> CoreMessage<A> {
         info!("Update message");
         let mut msg = self.heartbeat_message();
         msg.patch = self.core_map.diff(timestamp);
@@ -103,7 +116,7 @@ where
 
     // NOTE: Degrades to be heartbeat_message() if the timestamps are equal
     #[tracing::instrument(skip_all, fields(timestamp))]
-    fn full_update_message(&self) -> CoreMessage<A> {
+    pub fn full_update_message(&self) -> CoreMessage<A> {
         info!("Full update message");
         let mut msg = self.heartbeat_message();
         msg.patch = self.core_map.diff(&EventTree::new());
@@ -113,10 +126,7 @@ where
     /** Message Handling **/
 
     #[tracing::instrument(skip_all)]
-    pub fn handle_message(
-        &mut self,
-        message: CoreMessage<A>,
-    ) -> Option<CoreMessage<A>> {
+    pub fn handle_message(&mut self, message: CoreMessage<A>) -> Option<CoreMessage<A>> {
         // TODO: core_map can be incomplete; definitely need a cache system or something
         assert!(self.core_map.is_complete());
 
@@ -147,10 +157,7 @@ where
     }
 
     #[tracing::instrument(skip_all)]
-    fn handle_no_patch_message(
-        &self,
-        message: CoreMessage<A>,
-    ) -> Option<CoreMessage<A>> {
+    fn handle_no_patch_message(&self, message: CoreMessage<A>) -> Option<CoreMessage<A>> {
         match self.timestamp().partial_cmp(&message.timestamp) {
             Some(Ordering::Greater) | None => {
                 // We have some information peer doesn't have; sync before doing anything
@@ -211,7 +218,11 @@ where
     }
 
     /// Returns whether or not peers were added
-    pub fn add_peers_from_patch(&mut self, own_id: &IdTree, patch: Patch<NodeInfo<A>>) -> Option<IdTree> {
+    pub fn add_peers_from_patch(
+        &mut self,
+        own_id: &IdTree,
+        patch: Patch<NodeInfo<A>>,
+    ) -> Option<IdTree> {
         // TODO: Efficiency
         let peer_map = ItcMap::from_patch(patch);
 

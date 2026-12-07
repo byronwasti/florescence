@@ -1,4 +1,4 @@
-use pollination::{PollinationCore, CoreMessage};
+use pollination::{CoreMessage, PollinationCore};
 use tracing::info;
 
 #[test]

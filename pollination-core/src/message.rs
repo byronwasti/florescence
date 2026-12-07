@@ -9,7 +9,7 @@ pub struct CoreMessage<A> {
     pub membership_hash: MembershipHash,
     pub unique_count: usize,
 
-    // TODO: These two should be | 
+    // TODO: These two should be |
     pub timestamp: EventTree,
     pub patch: Option<Patch<NodeInfo<A>>>,
 }
