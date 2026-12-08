@@ -16,6 +16,10 @@ impl MembershipHash {
         )
     }
 
+    pub fn from_u64(val: u64) -> Self {
+        Self(val)
+    }
+
     fn hash(bytes: &[u8]) -> Self {
         Self(fnv1a_64(bytes))
     }

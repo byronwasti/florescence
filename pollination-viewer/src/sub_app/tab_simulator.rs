@@ -7,9 +7,9 @@ use egui::{
 };
 use egui_plot::{HoverPosition, Legend, Line, Plot, PlotPoints};
 use pollination_simulation::{
-    router::{
-        NodeInfo, PollinationConfig, PollinationCore, PollinationEvent, CoreMessage,
-        SimulatedRouter,
+    node::{
+        CoreMessage, NodeInfo, NodeMessage, PollinationConfig, PollinationCore, PollinationEvent,
+        SimulatedPollinationNode,
     },
     treeclocks::ItcMap,
 };
@@ -66,7 +66,7 @@ impl Default for DurableState {
 }
 
 struct EphemeralState {
-    sim: Sim<SimulatedRouter>,
+    sim: Sim<SimulatedPollinationNode>,
     step: bool,
     scene: Rect,
     force_graph_state: ForceGraphState,
@@ -238,11 +238,11 @@ impl SimulatorApp {
                                             record.id,
                                             record.event,
                                             from_node,
-                                            record.snapshot.inner().origin_hash()
+                                            record.snapshot.origin_hash()
                                         ),
                                         |ui| {
                                             ui.collapsing("Pre Node State", |ui| {
-                                                draw_core_info(ui, record.snapshot.inner());
+                                                //draw_core_info(ui, record.snapshot);
                                             });
                                             ui.collapsing("Msg In", |ui| {
                                                 draw_mail(ui, record.msg_in.as_ref());
@@ -407,8 +407,8 @@ fn hashable_to_color<T: Hash>(hashable: T) -> Color32 {
     Color32::from_rgb(red, green, blue)
 }
 
-fn has_converged(sim: &Sim<SimulatedRouter>) -> bool {
-    sim.has_converged(|s: &SimulatedRouter| (s.membership_hash(), s.origin_hash()))
+fn has_converged(sim: &Sim<SimulatedPollinationNode>) -> bool {
+    sim.has_converged(|s: &SimulatedPollinationNode| (s.membership_hash(), s.origin_hash()))
 }
 
 struct Cached<U> {
@@ -442,7 +442,7 @@ impl<U> Cached<U> {
 
 /* Pseudo Components */
 
-fn draw_sim_node_info(ui: &mut Ui, node: &SimNode<SimulatedRouter>) {
+fn draw_sim_node_info(ui: &mut Ui, node: &SimNode<SimulatedPollinationNode>) {
     egui::ScrollArea::vertical()
         .auto_shrink(true)
         .show(ui, |ui| {
@@ -451,7 +451,12 @@ fn draw_sim_node_info(ui: &mut Ui, node: &SimNode<SimulatedRouter>) {
             ui.collapsing("State", |ui| {
                 let Some(node) = node.inner() else { return };
                 let node = node.inner();
-                draw_core_info(ui, node);
+
+                let json = serde_json::to_string(&node).unwrap();
+                ui.label(json);
+
+                //let node = node.inner();
+                //draw_core_info(ui, node);
             });
 
             ui.collapsing("Mailbox", |ui| {
@@ -464,6 +469,7 @@ fn draw_sim_node_info(ui: &mut Ui, node: &SimNode<SimulatedRouter>) {
 }
 
 fn draw_core_info(ui: &mut Ui, node: &PollinationCore<NodeIndex>) {
+    /*
     ui.label(format!("UUID: {}", node.uuid()));
     ui.label(format!("Origin Hash: {:?}", node.origin_hash()));
     ui.label(format!("Membership Hash: {:?}", node.membership_hash()));
@@ -478,6 +484,7 @@ fn draw_core_info(ui: &mut Ui, node: &PollinationCore<NodeIndex>) {
     if ui.button("Copy node json to Clipboard").clicked() {
         ui.copy_text(json);
     }
+    */
 }
 
 fn draw_node_mapping(ui: &mut Ui, core_map: &ItcMap<NodeInfo<NodeIndex>>) {
@@ -492,7 +499,7 @@ fn draw_node_mapping(ui: &mut Ui, core_map: &ItcMap<NodeInfo<NodeIndex>>) {
     };
 }
 
-fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<CoreMessage<NodeIndex>>>) {
+fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<NodeMessage<NodeIndex>>>) {
     let Some(msg) = msg else {
         ui.label("None");
         return;
@@ -502,24 +509,26 @@ fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<CoreMessage<NodeIndex>>>) {
     draw_msg(ui, &msg.msg);
 
     ui.collapsing("struct", |ui| {
-        ui.label(format!("{:?} => {}", msg.from, msg.msg));
+        ui.label(format!("{:?} => {:?}", msg.from, msg.msg));
     });
 }
 
-fn draw_msg(ui: &mut egui::Ui, msg: &CoreMessage<NodeIndex>) {
+fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>) {
     ui.label(format!("Uuid: {}", msg.uuid));
-    ui.label(format!("IdTree: {}", msg.id));
-    ui.label(format!("Timestamp: {}", msg.timestamp));
-    ui.label(format!("Origin Hash: {:?}", msg.origin_hash));
-    ui.label(format!("Membership Hash: {:?}", msg.membership_hash));
-    ui.label(format!("Unique Count: {}", msg.unique_count));
-    ui.label(format!("new_membership: {:?}", msg.new_membership));
-    ui.label(format!("full_patch: {}", msg.full_patch));
+    //ui.label(format!("IdTree: {}", msg.id));
+    //ui.label(format!("Timestamp: {}", msg.timestamp));
+    //ui.label(format!("Origin Hash: {:?}", msg.origin_hash));
+    //ui.label(format!("Membership Hash: {:?}", msg.membership_hash));
+    //ui.label(format!("Unique Count: {}", msg.unique_count));
+    //ui.label(format!("new_membership: {:?}", msg.new_membership));
+    //ui.label(format!("full_patch: {}", msg.full_patch));
 
+    /*
     if let Some(patch) = &msg.patch {
         let map = ItcMap::from_patch(patch.clone());
         draw_node_mapping(ui, &map);
     }
+    */
 
     if ui.button("Copy msg json to Clipboard").clicked() {
         ui.copy_text(serde_json::to_string(&msg).expect("Unable to serialize"));
@@ -535,7 +544,7 @@ type MembershipPlotSeries = HashMap<u64, Vec<(f64, f64)>>;
 fn draw_membership_hash_distribution_plot(
     ui: &mut Ui,
     cache: &mut Cached<MembershipPlotSeries>,
-    sim: &Sim<SimulatedRouter>,
+    sim: &Sim<SimulatedPollinationNode>,
 ) {
     let node_count = sim.nodes().count();
     let series = cache.get(|| {
@@ -626,7 +635,7 @@ type OriginPlotSeries = HashMap<u64, Vec<(f64, f64)>>;
 fn draw_origin_hash_distribution_plot(
     ui: &mut Ui,
     cache: &mut Cached<OriginPlotSeries>,
-    sim: &Sim<SimulatedRouter>,
+    sim: &Sim<SimulatedPollinationNode>,
 ) {
     let node_count = sim.nodes().count();
     let series = cache.get(|| {

@@ -37,7 +37,7 @@ impl Simulee for SimulatedPollinationCore {
     type HistoricalEvent = PollinationEvent<NodeIndex>;
 
     fn new<R: Rng + ?Sized>(rng: &mut R, _config: &Config<Self::Config>, id: NodeIndex) -> Self {
-        let inner = PollinationCore::new(Uuid::from_u128(rng.random()), id);
+        let inner = PollinationCore::new(NodeInfo::new(Uuid::from_u128(rng.random()), id));
         Self {
             inner,
             first_heartbeat: false,
@@ -76,7 +76,7 @@ impl Simulee for SimulatedPollinationCore {
         match event {
             StepOptions::Skip => None,
             StepOptions::Heartbeat => {
-                self.inner.increment();
+                //self.inner.increment();
                 let msg = self.inner.heartbeat_message();
 
                 let msgs = nodes

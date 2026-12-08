@@ -39,7 +39,7 @@ impl Simulee for SimulatedRouter {
     type HistoricalEvent = PollinationEvent<NodeIndex>;
 
     fn new<R: Rng + ?Sized>(rng: &mut R, config: &Config<Self::Config>, id: NodeIndex) -> Self {
-        let core = PollinationCore::new(Uuid::from_u128(rng.random()), id);
+        let core = PollinationCore::new(NodeInfo::new(Uuid::from_u128(rng.random()), id));
         let mut peers: VecDeque<_> = (0..config.node_count).map(|n| NodeIndex::new(n)).collect();
         peers.make_contiguous().shuffle(rng);
         let inner = PollinationRouter::new(core, peers);

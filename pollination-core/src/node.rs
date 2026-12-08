@@ -12,12 +12,14 @@ use std::{
     fmt::Debug,
     hash::{BuildHasherDefault, DefaultHasher},
 };
-use tracing::warn;
+use tracing::{info, warn};
 use treeclocks::{EventTree, IdTree};
 use uuid::Uuid;
 
 type HashMap<K, V> = StdHashMap<K, V, BuildHasherDefault<DefaultHasher>>;
 
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PollinationNode<A> {
     own_info: NodeInfo<A>,
     id: (OriginHash, IdTree),
@@ -57,6 +59,10 @@ where
         self.reincarnation_count += 1;
     }
 
+    pub fn addr(&self) -> &A {
+        &self.own_info.addr
+    }
+
     pub fn uuid(&self) -> Uuid {
         self.own_info.uuid
     }
@@ -69,6 +75,19 @@ where
         &self.id.1
     }
 
+    #[tracing::instrument(skip_all, fields(addr=?self.addr()))]
+    pub fn heartbeat_message(&mut self) -> NodeMessage<A> {
+        let core_msgs = self.cores.values().map(|c| c.heartbeat_message()).collect();
+
+        NodeMessage {
+            uuid: self.uuid(),
+            core_msgs,
+            req_join: None,
+            dead_origins: HashSet::new(),
+        }
+    }
+
+    #[tracing::instrument(skip_all, fields(addr=?self.addr()))]
     pub fn handle_message(&mut self, mut message: NodeMessage<A>) -> Option<NodeMessage<A>> {
         // 0. Track origin; this is gross and should be removed
         // TODO: Once this is a hashmap this grossness will go away
@@ -81,25 +100,47 @@ where
         // 1. Sync state
         let mut responses = vec![];
         let mut dead_origins = HashSet::new();
+        let mut unknown_origins_to_peer: HashSet<OriginHash> = self.cores.keys().copied().collect();
         for core_msg in message.core_msgs.drain(..) {
             let origin_hash = core_msg.origin_hash;
             if self.dead_origins.contains(&origin_hash) {
                 dead_origins.insert(origin_hash);
+                info!("Skipping handling of core_msg due to dead_origin");
+                continue;
             }
 
             if let Some(core) = self.cores.get_mut(&origin_hash) {
+                info!("Updating core {origin_hash:?}");
+                unknown_origins_to_peer.remove(&core.origin_hash());
                 let res = core.handle_message(core_msg);
                 if let Some(res) = res {
                     responses.push(res);
                 }
             } else {
-                let core = PollinationCore::from_msg(core_msg)?;
-                self.cores.insert(origin_hash, core);
+                info!("New core {origin_hash:?}");
+                if let Some(core) = PollinationCore::from_msg(core_msg) {
+                    self.cores.insert(origin_hash, core);
+                }
             }
         }
 
         // 1b. Sync death
         self.sync_death(&message.dead_origins);
+        let unknown_origins_to_peer = unknown_origins_to_peer.difference(&self.dead_origins);
+
+        // 1bb. Determine if any additional updates are needed
+        info!("Core Origins: {:?}", &self.cores);
+        info!("Unknown Origins: {unknown_origins_to_peer:?}");
+        info!("Dead origins: {:?}", self.dead_origins);
+        for origin in unknown_origins_to_peer {
+            info!("Getting full update from {origin:?}");
+            let msg = self
+                .cores
+                .get(&origin)
+                .expect("Core is unexpectedly missing")
+                .full_update_message();
+            responses.push(msg);
+        }
 
         // 1c. Find better origin
         self.use_best_origin();
@@ -117,6 +158,8 @@ where
             None
         };
 
+        info!("Better origin? {better_origin:?}");
+
         // 3. Add peer if they've requested
         if let Some(origin) = message.req_join
             && origin == self.id.0
@@ -125,13 +168,15 @@ where
                 message.uuid,
                 &peer_ts_for_origin.unwrap_or_else(|| EventTree::new()),
             ) {
+                info!("added peer, hopefully");
                 // TODO: Dedupe messages
                 responses.push(msg);
             }
         }
 
-        // 4. Send if we have any update
+        // 5. Send if we have any update
         if !dead_origins.is_empty() || better_origin.is_some() || !responses.is_empty() {
+            info!("Sending response");
             Some(NodeMessage {
                 uuid: self.uuid(),
                 core_msgs: responses,
@@ -139,6 +184,7 @@ where
                 dead_origins,
             })
         } else {
+            info!("No response");
             None
         }
     }
@@ -179,6 +225,7 @@ where
             .max_by_key(|(_, c)| c.unique_count());
 
         if let Some((new_origin, new_core)) = new_core {
+            info!("Using better origin! {new_origin:?}");
             assert!(*new_origin != self.origin_hash());
             let (new_id, _) = new_core.get_peer(self.uuid()).unwrap();
 
@@ -213,15 +260,15 @@ where
         Some(self.get_own_core().update_message(peer_ts))
     }
 
-    fn get_own_core(&self) -> &PollinationCore<A> {
+    pub fn get_own_core(&self) -> &PollinationCore<A> {
         self.cores.get(&self.origin_hash()).unwrap()
     }
 
-    fn get_own_core_mut(&mut self) -> &mut PollinationCore<A> {
+    pub fn get_own_core_mut(&mut self) -> &mut PollinationCore<A> {
         self.cores.get_mut(&self.origin_hash()).unwrap()
     }
 
-    fn increment(&mut self) {
+    pub fn increment(&mut self) {
         let id = self.id().clone();
         let own_info = self.own_info.clone();
         let core = self.get_own_core_mut();
@@ -244,13 +291,14 @@ where
             })
             .collect();
         for to_remove in to_remove.drain(..) {
+            info!("Death of {to_remove:?}");
             self.cores.remove(&to_remove);
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct NodeMessage<A> {
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NodeMessage<A> {
     pub uuid: Uuid,
     // TODO: This makes more sense as a hashmap
     pub core_msgs: Vec<CoreMessage<A>>,

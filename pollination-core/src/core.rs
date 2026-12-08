@@ -93,7 +93,7 @@ where
 
     /** Messages **/
 
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, fields(origin=self.origin_hash().u64()))]
     pub fn heartbeat_message(&self) -> CoreMessage<A> {
         info!("Heartbeat message");
         CoreMessage {
@@ -106,7 +106,7 @@ where
     }
 
     // NOTE: Degrades to be heartbeat_message() if the timestamps are equal
-    #[tracing::instrument(skip_all, fields(timestamp))]
+    #[tracing::instrument(skip_all, fields(origin=self.origin_hash().u64(), timestamp))]
     pub fn update_message(&self, timestamp: &EventTree) -> CoreMessage<A> {
         info!("Update message");
         let mut msg = self.heartbeat_message();
@@ -115,7 +115,7 @@ where
     }
 
     // NOTE: Degrades to be heartbeat_message() if the timestamps are equal
-    #[tracing::instrument(skip_all, fields(timestamp))]
+    #[tracing::instrument(skip_all, fields(origin=self.origin_hash().u64()))]
     pub fn full_update_message(&self) -> CoreMessage<A> {
         info!("Full update message");
         let mut msg = self.heartbeat_message();
@@ -125,7 +125,7 @@ where
 
     /** Message Handling **/
 
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, fields(origin=self.origin_hash().u64()))]
     pub fn handle_message(&mut self, message: CoreMessage<A>) -> Option<CoreMessage<A>> {
         // TODO: core_map can be incomplete; definitely need a cache system or something
         assert!(self.core_map.is_complete());
@@ -248,8 +248,14 @@ where
     // Evenly divide the Self address space and distribute to peers. Then, assign every nodes
     // information to the map.
     fn add_peers(&mut self, own_id: &IdTree, mut peers: Vec<NodeInfo<A>>) -> IdTree {
+        let own_info = self
+            .core_map
+            .get(&own_id)
+            .expect("ID not in the ItcMap; unable to fork it.")
+            .clone();
         let mut new_ids = own_id.clone().fork_many(peers.len() + 1);
         let return_id = new_ids[0].clone();
+        self.insert(return_id.clone(), own_info);
 
         assert_eq!(new_ids.len(), peers.len() + 1);
 
