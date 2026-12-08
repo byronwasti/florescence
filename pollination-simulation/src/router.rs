@@ -53,8 +53,8 @@ impl Simulee for SimulatedRouter {
     fn step<R: Rng + ?Sized>(
         &mut self,
         rng: &mut R,
-        config: &Config<Self::Config>,
-        nodes: &[NodeIndex],
+        _config: &Config<Self::Config>,
+        _nodes: &[NodeIndex],
         _wall_time: u64,
         delivery: &mut Option<Delivery<Self::Message>>,
     ) -> Option<(Self::HistoricalEvent, Vec<(NodeIndex, Self::Message)>)> {

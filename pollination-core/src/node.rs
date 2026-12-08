@@ -1,16 +1,11 @@
 use crate::{
-    core::PollinationCore,
-    membership_hash::MembershipHash,
-    message::CoreMessage,
-    node_info::{NodeInfo, NodeStatus},
-    origin_hash::OriginHash,
+    core::PollinationCore, message::CoreMessage, node_info::NodeInfo, origin_hash::OriginHash,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, HashSet},
     fmt::Debug,
-    hash::{BuildHasherDefault, DefaultHasher},
 };
 use tracing::{info, warn};
 use treeclocks::{EventTree, IdTree};
@@ -268,10 +263,10 @@ where
 
     fn add_peers(&mut self, uuid: Uuid, peer_ts: &EventTree) -> Option<CoreMessage<A>> {
         // TODO: This is horribly inefficient
-        let (peer_origin, peer_core) = self
+        let (_peer_origin, peer_core) = self
             .cores
             .iter()
-            .find(|(origin, core)| core.get_peer(uuid).is_some())?;
+            .find(|(_origin, core)| core.get_peer(uuid).is_some())?;
         let patch = peer_core.core_map().diff(&EventTree::new()).unwrap();
 
         let id = self.id().clone();

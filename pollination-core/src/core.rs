@@ -5,11 +5,7 @@ use crate::{
     origin_hash::OriginHash,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    cmp::Ordering,
-    collections::{HashMap, HashSet},
-    fmt::Debug,
-};
+use std::{cmp::Ordering, collections::HashSet, fmt::Debug};
 use tracing::{debug, error, info, warn};
 use treeclocks::{EventTree, IdTree, ItcMap, Patch};
 use uuid::Uuid;

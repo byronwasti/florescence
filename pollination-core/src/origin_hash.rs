@@ -1,4 +1,3 @@
-use crate::membership_hash::MembershipHash;
 use serde::{Deserialize, Serialize};
 use simplehash::fnv1a_64;
 use uuid::Uuid;

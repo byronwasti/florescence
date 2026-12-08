@@ -1,7 +1,6 @@
 use crate::{membership_hash::MembershipHash, node_info::NodeInfo, origin_hash::OriginHash};
 use serde::{Deserialize, Serialize};
-use treeclocks::{EventTree, IdTree, Patch};
-use uuid::Uuid;
+use treeclocks::{EventTree, Patch};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoreMessage<A> {

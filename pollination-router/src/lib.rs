@@ -2,7 +2,7 @@ use pollination::{CoreMessage, PollinationCore};
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
-    collections::{HashMap, VecDeque, hash_map::Entry},
+    collections::{HashMap, VecDeque},
     fmt::Debug,
 };
 use uuid::Uuid;
@@ -23,7 +23,7 @@ impl<A> PollinationRouter<A>
 where
     A: Clone + for<'a> Deserialize<'a> + Serialize + Debug + PartialEq,
 {
-    pub fn new(core: PollinationCore<A>, mut seed_addrs: VecDeque<A>) -> Self {
+    pub fn new(core: PollinationCore<A>, seed_addrs: VecDeque<A>) -> Self {
         Self {
             core,
             peer_tracker: PeerTracker::new(),
@@ -129,7 +129,7 @@ impl PeerTracker {
             .map(|(key, value)| (key, value))
             .collect::<Vec<_>>();
 
-        contacts.sort_by_key(|(k, v)| Reverse(*v));
+        contacts.sort_by_key(|(_k, v)| Reverse(*v));
         contacts.truncate(k);
         contacts
     }
