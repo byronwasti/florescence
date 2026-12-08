@@ -8,7 +8,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
-    collections::{HashMap as StdHashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     fmt::Debug,
     hash::{BuildHasherDefault, DefaultHasher},
 };
@@ -16,14 +16,12 @@ use tracing::{info, warn};
 use treeclocks::{EventTree, IdTree};
 use uuid::Uuid;
 
-type HashMap<K, V> = StdHashMap<K, V, BuildHasherDefault<DefaultHasher>>;
-
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PollinationNode<A> {
     own_info: NodeInfo<A>,
     id: (OriginHash, IdTree),
-    cores: HashMap<OriginHash, PollinationCore<A>>,
+    cores: BTreeMap<OriginHash, PollinationCore<A>>,
     dead_origins: HashSet<OriginHash>,
     reincarnation_count: u64,
 }
@@ -36,7 +34,7 @@ where
         let own_info = NodeInfo::new(uuid, addr);
         let core = PollinationCore::new(own_info.clone());
         let origin = core.origin_hash();
-        let mut cores = HashMap::default();
+        let mut cores = BTreeMap::new();
         cores.insert(origin, core);
         Self {
             own_info,
@@ -48,15 +46,16 @@ where
     }
 
     fn reincarnate(&mut self) {
+        self.reincarnation_count += 1;
         let mut core = PollinationCore::new(self.own_info.clone());
-        core.override_origin_hash(OriginHash::from_u64(
-            core.origin_hash().u64() + self.reincarnation_count,
+        core.override_origin_hash(OriginHash::from_uuid_with_offset(
+            self.uuid(),
+            self.reincarnation_count,
         ));
 
         let origin = core.origin_hash();
         self.cores.insert(origin, core);
         self.id = (origin, IdTree::One);
-        self.reincarnation_count += 1;
     }
 
     pub fn addr(&self) -> &A {
@@ -174,6 +173,12 @@ where
             }
         }
 
+        // 4. Last-minute fix in case we lost our origin
+        if self.dead_origins.contains(&self.origin_hash()) {
+            warn!("Origin hash in dead_origins unexpectedly");
+            self.reincarnate();
+        }
+
         // 5. Send if we have any update
         if !dead_origins.is_empty() || better_origin.is_some() || !responses.is_empty() {
             info!("Sending response");
@@ -215,6 +220,19 @@ where
     }
 
     fn use_best_origin(&mut self) {
+        info!(
+            "Current (origin, id) {:?}, {} (with {} retries)",
+            self.origin_hash(),
+            self.id(),
+            self.reincarnation_count
+        );
+        info!("Use best origin");
+
+        if self.get_own_core_safe().is_none() {
+            warn!("Bad origin; reincarnating");
+            self.reincarnate();
+        }
+
         let new_core = self
             .cores
             .iter()
@@ -230,6 +248,8 @@ where
             let (new_id, _) = new_core.get_peer(self.uuid()).unwrap();
 
             if self.is_own_origin() {
+                info!("Killing self...");
+                self.reincarnation_count += 1;
                 self.dead_origins.insert(self.origin_hash());
             }
 
@@ -241,7 +261,9 @@ where
     }
 
     fn is_own_origin(&self) -> bool {
-        self.origin_hash() == OriginHash::from_uuid(self.uuid())
+        // TODO: Its gross having to account for reincarnation here
+        self.origin_hash()
+            == OriginHash::from_uuid_with_offset(self.uuid(), self.reincarnation_count)
     }
 
     fn add_peers(&mut self, uuid: Uuid, peer_ts: &EventTree) -> Option<CoreMessage<A>> {
@@ -257,7 +279,12 @@ where
         self.id.1 = new_id;
         self.increment();
 
+        info!("Adding peers");
         Some(self.get_own_core().update_message(peer_ts))
+    }
+
+    pub fn get_own_core_safe(&self) -> Option<&PollinationCore<A>> {
+        self.cores.get(&self.origin_hash())
     }
 
     pub fn get_own_core(&self) -> &PollinationCore<A> {
