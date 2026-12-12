@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fmt::Debug,
 };
-use tracing::{info, warn};
+use tracing::{info, warn, debug};
 use treeclocks::{EventTree, IdTree};
 use uuid::Uuid;
 
@@ -97,6 +97,21 @@ where
 
     #[tracing::instrument(skip_all, fields(addr=?self.addr()))]
     pub fn handle_message(&mut self, mut message: NodeMessage<A>) -> Option<NodeMessage<A>> {
+        // 1. Merge Patch
+        self.merge_patches(&mut message.core_msgs);
+        // 2. If Leader: Create transposition for self?
+        self.create_transposition_if_leader();
+        // 3. Apply Transpositions
+        self.apply_transpositions(&message.transpositions);
+        // 4. Recycle
+        self.recycle();
+        // 5. Add Peer
+        // 6. Send Diff
+
+
+        todo!()
+
+        /*
         // 0. Track origin; this is gross and should be removed
         // TODO: Once this is a hashmap this grossness will go away
         let peer_ts_for_origin = message
@@ -215,39 +230,53 @@ where
             info!("No response");
             None
         }
+        */
     }
 
-    fn find_better_origin(&self) -> Option<OriginHash> {
-        if self.cores.len() == 1 {
-            return None;
-        }
-
-        let own_core = self.cores.get(&self.id.0).expect("Own core");
-        let max_core = self
-            .cores
-            .values()
-            .max_by_key(|x| x.unique_count())
-            .unwrap();
-
-        match own_core.unique_count().cmp(&max_core.unique_count()) {
-            Ordering::Equal => {
-                match own_core.origin_hash().cmp(&max_core.origin_hash()) {
-                    Ordering::Equal => {
-                        if own_core.membership_hash() >= max_core.membership_hash() {
-                            None
-                        } else {
-                            Some(max_core.origin_hash())
-                        }
-                    }
-                    Ordering::Less => Some(max_core.origin_hash()),
-                    Ordering::Greater => None,
-                }
+    fn merge_patches(&mut self, patches: &mut [CoreMessage<A>]) {
+        for patch in patches.iter() {
+            let patched_core = self.get_or_default_core_mut(patch.origin_hash);
+            if let Some(patch) = &patch.patch {
+                let (added, removed) = patched_core.core_map_mut().apply(patch.clone());
+                debug!("added={added:?} removed={removed:?}");
             }
-            Ordering::Less => Some(max_core.origin_hash()),
-            Ordering::Greater => None,
         }
     }
 
+    // TODO: This is an inefficient method
+    fn create_transposition_if_leader(&mut self) -> Option<()> {
+        if !self.is_own_origin() {
+            return None
+        }
+
+        let (new_origin, new_core) = self
+            .cores
+            .iter()
+            .filter(|(_, c)| {
+                c.get_peer(self.uuid()).is_some()
+                    && c.unique_count() > self.get_own_core().unique_count()
+            })
+            .max_by_key(|(_, c)| c.unique_count())?;
+
+        info!("Transposing {:?} to {:?}", self.origin_hash(), new_origin);
+        assert_ne!(*new_origin, self.origin_hash());
+        
+
+        let (new_id, _) = new_core.get_peer(self.uuid()).unwrap();
+
+        self.reincarnation_count += 1;
+        let max_ts = new_core.timestamp().get_max(&new_id).unwrap();
+        let None = self.transpositions.insert(
+            self.origin_hash(),
+            (*new_origin, new_id.clone(), max_ts)
+        ) else {
+            panic!("Double transposition");
+        };
+
+        Some(())
+    }
+
+    /*
     fn use_best_origin(&mut self) {
         info!(
             "Current (origin, id) {:?}, {} (with {} retries)",
@@ -293,6 +322,133 @@ where
             self.increment();
         }
     }
+    */
+
+    // TODO: Efficiency
+    fn apply_transpositions(&mut self, transpositions: &BTreeMap<OriginHash, (OriginHash, IdTree, u64)>) {
+        // Merge transpositions
+        for (origin, val) in transpositions.iter() {
+            if let Some(prev_val) = self.transpositions.insert(*origin, val.clone()) {
+                assert_eq!(prev_val, val.clone());
+            }
+        }
+
+        // Minimal Graph
+        let mut edits: Vec<(OriginHash, (OriginHash, IdTree, u64))> = vec![];
+        for (&origin, (origin_to, id, lift)) in self.transpositions.iter() {
+            let mut origin_to_new = origin_to;
+            let mut id_new = id.clone();
+            let mut lift_new = *lift;
+            let mut changed = false;
+            while let Some((origin_f, id_f, lift_f)) = self.transpositions.get(&origin_to_new) {
+                changed = true;
+                origin_to_new = origin_f;
+                id_new = id_new.transpose(&id_f);
+                lift_new += lift_f;
+            }
+
+            if changed {
+                edits.push((origin, (*origin_to_new, id_new, lift_new)));
+            }
+        }
+
+        for (origin, new_val) in edits.drain(..) {
+            self.transpositions.insert(origin, new_val);
+        }
+
+        // Transpose known information
+        let mut to_transpose: BTreeMap<_, _> = self
+            .cores
+            .iter()
+            .filter_map(|(origin, _)| {
+                if let Some(val) = self.transpositions.get(&origin) {
+                    Some((*origin, val.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (origin, (new_origin, offset, lift)) in mem::take(&mut to_transpose).iter() {
+            info!("Transposing {origin:?} to  new_origin={new_origin:?} offset={offset} lift={lift}");
+
+            let core = self.cores.remove(&origin).expect("Core to exist in map");
+            let Some(mut patch) = core.full_patch() else {
+                continue
+            };
+            patch.transpose(offset, *lift);
+
+            let core = self.get_or_default_core_mut(*new_origin);
+            core.apply_patch(patch);
+        }
+    }
+
+    /*
+    fn sync_transpositions(&mut self, transpositions: &BTreeMap<OriginHash, (OriginHash, IdTree, u64)>) {
+        // TODO: Efficiency
+        for (origin, val) in transpositions.iter() {
+            if let Some(prev_val) = self.transpositions.insert(*origin, val.clone()) {
+                assert_eq!(prev_val, val.clone());
+            }
+        }
+
+        // Transpose known information
+        let mut to_transpose: BTreeMap<_, _> = self
+            .cores
+            .iter()
+            .filter_map(|(origin, _)| {
+                if let Some(val) = self.transpositions.get(&origin) {
+                    Some((*origin, val.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (origin, (new_origin, offset, lift)) in mem::take(&mut to_transpose).iter() {
+            info!("Transposing {origin:?} to  new_origin={new_origin:?} offset={offset} lift={lift}");
+
+            let core = self.cores.remove(&origin).expect("Core to exist in map");
+            let Some(mut patch) = core.full_patch() else {
+                continue
+            };
+            patch.transpose(offset, *lift);
+
+            let core = self.get_or_default_core_mut(*new_origin);
+            core.apply_patch(patch);
+        }
+    }
+    */
+
+    fn find_better_origin(&self) -> Option<OriginHash> {
+        if self.cores.len() == 1 {
+            return None;
+        }
+
+        let own_core = self.cores.get(&self.id.0).expect("Own core");
+        let max_core = self
+            .cores
+            .values()
+            .max_by_key(|x| x.unique_count())
+            .unwrap();
+
+        match own_core.unique_count().cmp(&max_core.unique_count()) {
+            Ordering::Equal => {
+                match own_core.origin_hash().cmp(&max_core.origin_hash()) {
+                    Ordering::Equal => {
+                        if own_core.membership_hash() >= max_core.membership_hash() {
+                            None
+                        } else {
+                            Some(max_core.origin_hash())
+                        }
+                    }
+                    Ordering::Less => Some(max_core.origin_hash()),
+                    Ordering::Greater => None,
+                }
+            }
+            Ordering::Less => Some(max_core.origin_hash()),
+            Ordering::Greater => None,
+        }
+    }
+
 
     pub fn is_own_origin(&self) -> bool {
         // TODO: Its gross having to account for reincarnation here
@@ -350,39 +506,6 @@ where
         assert_eq!(removals.len(), 1);
     }
 
-    fn sync_transpositions(&mut self, transpositions: &BTreeMap<OriginHash, (OriginHash, IdTree, u64)>) {
-        // TODO: Efficiency
-        for (origin, val) in transpositions.iter() {
-            if let Some(prev_val) = self.transpositions.insert(*origin, val.clone()) {
-                assert_eq!(prev_val, val.clone());
-            }
-        }
-
-        // Transpose known information
-        let mut to_transpose: BTreeMap<_, _> = self
-            .cores
-            .iter()
-            .filter_map(|(origin, _)| {
-                if let Some(val) = self.transpositions.get(&origin) {
-                    Some((*origin, val.clone()))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for (origin, (new_origin, offset, lift)) in mem::take(&mut to_transpose).iter() {
-            info!("Transposing {origin:?} to  new_origin={new_origin:?} offset={offset} lift={lift}");
-
-            let core = self.cores.remove(&origin).expect("Core to exist in map");
-            let Some(mut patch) = core.full_patch() else {
-                continue
-            };
-            patch.transpose(offset, *lift);
-
-            let core = self.get_or_default_core_mut(*new_origin);
-            core.apply_patch(patch);
-        }
-    }
 
     pub fn recycle(&mut self) {
         let own_id = self.id().clone();

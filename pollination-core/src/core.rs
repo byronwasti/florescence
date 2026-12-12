@@ -70,6 +70,10 @@ where
         &self.core_map
     }
 
+    pub fn core_map_mut(&mut self) -> &mut ItcMap<NodeInfo<A>> {
+        &mut self.core_map
+    }
+
     pub fn get_peer(&self, uuid: Uuid) -> Option<(IdTree, &NodeInfo<A>)> {
         let id = find_first_valid_id(&self.core_map, uuid)?;
         let res = self.core_map.get(&id)?;
@@ -189,6 +193,7 @@ where
     /** Misc. Helper methods **/
 
     #[tracing::instrument(skip_all)]
+    #[deprecated]
     pub fn apply_patch(&mut self, patch: Patch<NodeInfo<A>>) {
         let own_map_tree = self.core_map.to_itc_map_tree();
         let peer_map = ItcMap::from_patch(patch);
