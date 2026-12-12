@@ -99,17 +99,40 @@ where
     pub fn handle_message(&mut self, mut message: NodeMessage<A>) -> Option<NodeMessage<A>> {
         // 1. Merge Patch
         self.merge_patches(&mut message.core_msgs);
-        // 2. If Leader: Create transposition for self?
-        self.create_transposition_if_leader();
-        // 3. Apply Transpositions
-        self.apply_transpositions(&message.transpositions);
-        // 4. Recycle
+
+        // 2. Pre-Apply Transpositions to force largest graph to evaluate if origin should
+        //    change if leader
+        // TODO: I think this step is unnecessary if you follow the graph for uniqueness to
+        // determine if origin should change if leader
+        self.transpositions_sync(Some(&message.transpositions));
+
+        // 3. If Leader: Create transposition for self?
+        self.maybe_create_transposition_if_leader();
+
+        // 4. Apply Transpositions after (update our leader selection)
+        self.transpositions_sync(None);
+
+        // 5. Recycle
         self.recycle();
-        // 5. Add Peer
-        // 6. Send Diff
 
+        // 6. If Leader: Is there a better origin? else add peer if requested
+        let mut origin_better = None;
+        if let Some(origin) = self.find_better_origin() && self.is_own_origin() {
+            // 6a. Better origin out there, try to join
+            origin_better = Some(origin);
+        } else {
+            // 6b. Add Peer if there isn't better
+            self.add_peer_if_req(&message);
+        }
+        // 7. Calculate Diff
+        self.calculate_diff(&message);
 
-        todo!()
+        // 8. Send message back
+        if let Some(origin_better) = origin_better {
+            todo!()
+        } else {
+            None
+        }
 
         /*
         // 0. Track origin; this is gross and should be removed
@@ -244,7 +267,7 @@ where
     }
 
     // TODO: This is an inefficient method
-    fn create_transposition_if_leader(&mut self) -> Option<()> {
+    fn maybe_create_transposition_if_leader(&mut self) -> Option<()> {
         if !self.is_own_origin() {
             return None
         }
@@ -325,15 +348,23 @@ where
     */
 
     // TODO: Efficiency
-    fn apply_transpositions(&mut self, transpositions: &BTreeMap<OriginHash, (OriginHash, IdTree, u64)>) {
-        // Merge transpositions
+    fn transpositions_sync(&mut self, transpositions: Option<&BTreeMap<OriginHash, (OriginHash, IdTree, u64)>>) {
+        if let Some(transpositions) = transpositions {
+            self.transpositions_merge(transpositions);
+        }
+        self.transpositions_flatten();
+        self.transpositions_apply();
+    }
+
+    fn transpositions_merge(&mut self, transpositions: &BTreeMap<OriginHash, (OriginHash, IdTree, u64)>) {
         for (origin, val) in transpositions.iter() {
             if let Some(prev_val) = self.transpositions.insert(*origin, val.clone()) {
                 assert_eq!(prev_val, val.clone());
             }
         }
+    }
 
-        // Minimal Graph
+    fn transpositions_flatten(&mut self) {
         let mut edits: Vec<(OriginHash, (OriginHash, IdTree, u64))> = vec![];
         for (&origin, (origin_to, id, lift)) in self.transpositions.iter() {
             let mut origin_to_new = origin_to;
@@ -355,8 +386,9 @@ where
         for (origin, new_val) in edits.drain(..) {
             self.transpositions.insert(origin, new_val);
         }
+    }
 
-        // Transpose known information
+    fn transpositions_apply(&mut self) {
         let mut to_transpose: BTreeMap<_, _> = self
             .cores
             .iter()
@@ -418,6 +450,14 @@ where
     }
     */
 
+    fn add_peer_if_req(&mut self, message: &NodeMessage<A>) {
+        todo!()
+    }
+
+    fn calculate_diff(&self, message: &NodeMessage<A>) {
+        todo!()
+    }
+
     fn find_better_origin(&self) -> Option<OriginHash> {
         if self.cores.len() == 1 {
             return None;
@@ -448,7 +488,6 @@ where
             Ordering::Greater => None,
         }
     }
-
 
     pub fn is_own_origin(&self) -> bool {
         // TODO: Its gross having to account for reincarnation here
