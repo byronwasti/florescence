@@ -47,6 +47,13 @@ where
         }
     }
 
+    pub fn empty(origin: OriginHash) -> Self {
+        Self {
+            core_map: ItcMap::new(),
+            origin_hash: origin,
+        }
+    }
+
     pub fn from_msg(message: CoreMessage<A>) -> Option<Self> {
         let core_map = ItcMap::from_patch(message.patch?);
         Some(Self {
@@ -119,12 +126,16 @@ where
         msg
     }
 
+    pub fn full_patch(&self) -> Option<Patch<NodeInfo<A>>> {
+        self.core_map.diff(&EventTree::new())
+    }
+
     /** Message Handling **/
 
     #[tracing::instrument(skip_all, fields(origin=self.origin_hash().u64()))]
     pub fn handle_message(&mut self, message: CoreMessage<A>) -> Option<CoreMessage<A>> {
         // TODO: core_map can be incomplete; definitely need a cache system or something
-        assert!(self.core_map.is_complete());
+        //assert!(self.core_map.is_complete());
 
         let Some(patch) = message.patch else {
             return self.handle_no_patch_message(message);
@@ -178,7 +189,7 @@ where
     /** Misc. Helper methods **/
 
     #[tracing::instrument(skip_all)]
-    fn apply_patch(&mut self, patch: Patch<NodeInfo<A>>) {
+    pub fn apply_patch(&mut self, patch: Patch<NodeInfo<A>>) {
         let own_map_tree = self.core_map.to_itc_map_tree();
         let peer_map = ItcMap::from_patch(patch);
         let peer_map_tree = peer_map.to_itc_map_tree();
@@ -243,7 +254,12 @@ where
 
     // Evenly divide the Self address space and distribute to peers. Then, assign every nodes
     // information to the map.
-    fn add_peers(&mut self, own_id: &IdTree, mut peers: Vec<NodeInfo<A>>) -> IdTree {
+    pub fn add_peers(&mut self, own_id: &IdTree, mut peers: Vec<NodeInfo<A>>) -> IdTree {
+        // TODO: Efficiency
+        let mut peers: Vec<_> = peers.drain(..)
+            .filter(|p| find_first_valid_id(&self.core_map, p.uuid).is_none())
+            .collect();
+
         let own_info = self
             .core_map
             .get(&own_id)

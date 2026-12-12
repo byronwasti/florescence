@@ -9,7 +9,7 @@ use egui_plot::{HoverPosition, Legend, Line, Plot, PlotPoints};
 use pollination_simulation::{
     node::{
         CoreMessage, NodeInfo, NodeMessage, PollinationConfig, PollinationCore, PollinationEvent,
-        SimulatedPollinationNode,
+        PollinationNode, SimulatedPollinationNode,
     },
     treeclocks::ItcMap,
 };
@@ -448,16 +448,17 @@ fn draw_sim_node_info(ui: &mut Ui, node: &SimNode<SimulatedPollinationNode>) {
         .show(ui, |ui| {
             ui.label(format!("Node Index: {}", node.id.index()));
 
-            ui.collapsing("State", |ui| {
+            {
                 let Some(node) = node.inner() else { return };
                 let node = node.inner();
 
                 let json = serde_json::to_string(&node).unwrap();
-                ui.label(json);
+                if ui.button("Copy node json to Clipboard").clicked() {
+                    ui.copy_text(json);
+                }
 
-                //let node = node.inner();
-                //draw_core_info(ui, node);
-            });
+                draw_node_info(ui, node);
+            }
 
             ui.collapsing("Mailbox", |ui| {
                 for (idx, mail) in node.mailbox.iter().enumerate() {
@@ -468,23 +469,36 @@ fn draw_sim_node_info(ui: &mut Ui, node: &SimNode<SimulatedPollinationNode>) {
         });
 }
 
-fn draw_core_info(ui: &mut Ui, node: &PollinationCore<NodeIndex>) {
-    /*
+fn draw_node_info(ui: &mut Ui, node: &PollinationNode<NodeIndex>) {
     ui.label(format!("UUID: {}", node.uuid()));
-    ui.label(format!("Origin Hash: {:?}", node.origin_hash()));
-    ui.label(format!("Membership Hash: {:?}", node.membership_hash()));
-    ui.label(format!("IdTree: {}", node.id()));
-    ui.label(format!("Timestamp: {}", node.timestamp()));
-    ui.label(format!("Own Info: {:?}", node.own_info()));
-    draw_node_mapping(ui, node.core_map());
-    let json = serde_json::to_string(node).expect("Unable to serialize core");
+    ui.label(format!("Addr: {:?}", node.addr()));
+    ui.label(format!("is_own_origin: {}", node.is_own_origin()));
+    ui.label(format!("own_info: {:?}", node.own_info()));
+    ui.label(format!(
+        "origin: {:?} id: {}",
+        node.origin_hash(),
+        node.id()
+    ));
+    ui.label(format!("Transpositions: {:?}", node.transpositions()));
+    for (origin, core) in node.cores() {
+        ui.collapsing(format!("Origin {origin:?}"), |ui| {
+            draw_core_info(ui, core);
+        });
+    }
+}
+
+fn draw_core_info(ui: &mut Ui, core: &PollinationCore<NodeIndex>) {
+    ui.label(format!("Origin Hash: {:?}", core.origin_hash()));
+    ui.label(format!("Membership Hash: {:?}", core.membership_hash()));
+    ui.label(format!("Timestamp: {}", core.timestamp()));
+    draw_node_mapping(ui, core.core_map());
+    let json = serde_json::to_string(core).expect("Unable to serialize core");
     ui.collapsing("json", |ui| {
         ui.label(json.clone());
     });
-    if ui.button("Copy node json to Clipboard").clicked() {
+    if ui.button("Copy core json to Clipboard").clicked() {
         ui.copy_text(json);
     }
-    */
 }
 
 fn draw_node_mapping(ui: &mut Ui, core_map: &ItcMap<NodeInfo<NodeIndex>>) {
@@ -515,23 +529,26 @@ fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<NodeMessage<NodeIndex>>>) {
 
 fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>) {
     ui.label(format!("Uuid: {}", msg.uuid));
-    //ui.label(format!("IdTree: {}", msg.id));
-    //ui.label(format!("Timestamp: {}", msg.timestamp));
-    //ui.label(format!("Origin Hash: {:?}", msg.origin_hash));
-    //ui.label(format!("Membership Hash: {:?}", msg.membership_hash));
-    //ui.label(format!("Unique Count: {}", msg.unique_count));
-    //ui.label(format!("new_membership: {:?}", msg.new_membership));
-    //ui.label(format!("full_patch: {}", msg.full_patch));
-
-    /*
-    if let Some(patch) = &msg.patch {
-        let map = ItcMap::from_patch(patch.clone());
-        draw_node_mapping(ui, &map);
+    ui.label(format!("Addr: {:?}", msg.addr));
+    for core_msg in msg.core_msgs.iter() {
+        ui.collapsing(format!("Origin {:?}", core_msg.origin_hash), |ui| {
+            draw_core_msg(ui, core_msg);
+        });
     }
-    */
 
     if ui.button("Copy msg json to Clipboard").clicked() {
         ui.copy_text(serde_json::to_string(&msg).expect("Unable to serialize"));
+    }
+}
+
+fn draw_core_msg(ui: &mut egui::Ui, msg: &CoreMessage<NodeIndex>) {
+    ui.label(format!("Timestamp: {}", msg.timestamp));
+    ui.label(format!("Origin Hash: {:?}", msg.origin_hash));
+    ui.label(format!("Membership Hash: {:?}", msg.membership_hash));
+    ui.label(format!("Unique Count: {}", msg.unique_count));
+    if let Some(patch) = &msg.patch {
+        let map = ItcMap::from_patch(patch.clone());
+        draw_node_mapping(ui, &map);
     }
 }
 
