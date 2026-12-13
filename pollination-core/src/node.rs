@@ -150,127 +150,6 @@ where
         } else {
             None
         }
-
-        /*
-        // 0. Track origin; this is gross and should be removed
-        // TODO: Once this is a hashmap this grossness will go away
-        let peer_ts_for_origin = message
-            .core_msgs
-            .iter()
-            .find(|c| c.origin_hash == self.id.0)
-            .map(|c| c.timestamp.clone());
-
-        // 1. Sync state
-        let mut responses = vec![];
-        let mut transpositions = BTreeMap::new();
-        let mut unknown_origins_to_peer: HashSet<OriginHash> = self.cores.keys().copied().collect();
-        for core_msg in message.core_msgs.drain(..) {
-            let origin_hash = core_msg.origin_hash;
-            if let Some(val) = self.transpositions.get(&origin_hash) {
-                transpositions.insert(origin_hash, val.clone());
-                info!("Skipping handling of core_msg due to dead_origin");
-                continue;
-            }
-
-            if let Some(core) = self.cores.get_mut(&origin_hash) {
-                info!("Updating core {origin_hash:?}");
-                unknown_origins_to_peer.remove(&core.origin_hash());
-                let res = core.handle_message(core_msg);
-                if let Some(res) = res {
-                    responses.push(res);
-                }
-            } else {
-                info!("New core {origin_hash:?}");
-                if let Some(core) = PollinationCore::from_msg(core_msg) {
-                    self.cores.insert(origin_hash, core);
-                } else {
-                    let peer_core = PollinationCore::empty(origin_hash);
-
-                    responses.push(peer_core.heartbeat_message());
-                    self.cores.insert(origin_hash, peer_core);
-                }
-            }
-        }
-
-        // 1b. Sync transpositions
-        self.sync_transpositions(&message.transpositions);
-        let unknown_origins_to_peer: HashSet<_> = unknown_origins_to_peer
-            .drain()
-            .filter(|origin| self.transpositions.contains_key(&origin))
-            .collect();
-
-        // 1bb. Determine if any additional updates are needed
-        info!("Core Origins: {:?}", &self.cores);
-        info!("Unknown Origins: {unknown_origins_to_peer:?}");
-        info!("Transpositions: {:?}", self.transpositions);
-        for origin in unknown_origins_to_peer {
-            info!("Getting full update from {origin:?}");
-            let Some(core) = self.cores.get(&origin) else {continue};
-            let msg = core.full_update_message();
-            responses.push(msg);
-        }
-
-        // 1c. Find better origin
-        self.use_best_origin();
-
-        // TODO: We do this twice, wth
-        self.sync_transpositions(&message.transpositions);
-
-        // 1d. Deal with death
-        if self.transpositions.contains_key(&self.id.0) {
-            warn!("Reincarnating");
-            self.reincarnate();
-        }
-
-        self.recycle();
-
-        // 2. Check if is there is a better origin if this is our own origin
-        let better_origin = if self.is_own_origin() {
-            self.find_better_origin()
-        } else {
-            None
-        };
-
-        info!("Better origin? {better_origin:?}");
-
-        // 3. Add peer if they've requested
-        if let Some(origin) = message.req_join
-            && origin == self.id.0
-        {
-            self.split_id_for_peer(message.uuid, message.addr);
-            /*
-            if let Some(msg) = self.merge_origin_into_self(
-                message.uuid,
-                &peer_ts_for_origin.unwrap_or_else(|| EventTree::new()),
-            ) {
-                info!("added peer, hopefully");
-                // TODO: Dedupe messages
-                responses.push(msg);
-            }
-            */
-        }
-
-        // 4. Last-minute fix in case we lost our origin
-        if self.transpositions.contains_key(&self.origin_hash()) {
-            warn!("Origin hash in dead_origins unexpectedly");
-            self.reincarnate();
-        }
-
-        // 5. Send if we have any update
-        if !transpositions.is_empty() || better_origin.is_some() || !responses.is_empty() {
-            info!("Sending response");
-            Some(NodeMessage {
-                uuid: self.uuid(),
-                addr: self.addr().clone(),
-                core_msgs: responses,
-                req_join: better_origin,
-                transpositions,
-            })
-        } else {
-            info!("No response");
-            None
-        }
-        */
     }
 
     fn merge_patches(&mut self, patches: &mut [CoreMessage<A>]) {
@@ -313,18 +192,6 @@ where
             return None;
         }
 
-        /*
-        info!("Checking if should switch create transposition");
-        let (new_origin, new_core) = self
-            .cores
-            .iter()
-            .filter(|(_, c)| {
-                c.get_peer(self.uuid()).is_some()
-                    && c.unique_count() >= self.get_own_core().unique_count()
-            })
-            .max_by_key(|(_, c)| c.unique_count())?;
-        */
-
         info!(
             "Creating transposition: {:?} to {:?}",
             self.origin_hash(),
@@ -346,54 +213,6 @@ where
 
         Some(())
     }
-
-    /*
-    fn use_best_origin(&mut self) {
-        info!(
-            "Current (origin, id) {:?}, {} (with {} retries)",
-            self.origin_hash(),
-            self.id(),
-            self.reincarnation_count
-        );
-        info!("Use best origin");
-
-        if self.get_own_core_safe().is_none() {
-            warn!("Bad origin; reincarnating");
-            self.reincarnate();
-        }
-
-        let new_core = self
-            .cores
-            .iter()
-            .filter(|(_, c)| {
-                c.get_peer(self.uuid()).is_some()
-                    && c.unique_count() > self.get_own_core().unique_count()
-            })
-            .max_by_key(|(_, c)| c.unique_count());
-
-        if let Some((new_origin, new_core)) = new_core {
-            info!("Using better origin! {new_origin:?}");
-            assert!(*new_origin != self.origin_hash());
-            let (new_id, _) = new_core.get_peer(self.uuid()).unwrap();
-
-            if self.is_own_origin() {
-                info!("Transposing self...");
-                self.reincarnation_count += 1;
-
-                let max_ts = new_core.timestamp().get_max(&new_id).unwrap();
-                self.transpositions.insert(
-                    self.origin_hash(),
-                    (*new_origin, new_id.clone(), max_ts)
-                );
-            }
-
-            // TODO: Ideally transfer all peers that aren't present
-
-            self.id = (*new_origin, new_id);
-            self.increment();
-        }
-    }
-    */
 
     // TODO: Efficiency
     fn transpositions_sync(&mut self, transpositions: Option<&TranspositionMap>) {
@@ -478,42 +297,6 @@ where
             }
         }
     }
-
-    /*
-    fn sync_transpositions(&mut self, transpositions: &BTreeMap<OriginHash, (OriginHash, IdTree, u64)>) {
-        // TODO: Efficiency
-        for (origin, val) in transpositions.iter() {
-            if let Some(prev_val) = self.transpositions.insert(*origin, val.clone()) {
-                assert_eq!(prev_val, val.clone());
-            }
-        }
-
-        // Transpose known information
-        let mut to_transpose: BTreeMap<_, _> = self
-            .cores
-            .iter()
-            .filter_map(|(origin, _)| {
-                if let Some(val) = self.transpositions.get(&origin) {
-                    Some((*origin, val.clone()))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for (origin, (new_origin, offset, lift)) in mem::take(&mut to_transpose).iter() {
-            info!("Transposing {origin:?} to  new_origin={new_origin:?} offset={offset} lift={lift}");
-
-            let core = self.cores.remove(&origin).expect("Core to exist in map");
-            let Some(mut patch) = core.full_patch() else {
-                continue
-            };
-            patch.transpose(offset, *lift);
-
-            let core = self.get_or_default_core_mut(*new_origin);
-            core.apply_patch(patch);
-        }
-    }
-    */
 
     fn add_peer_if_req(&mut self, message: &NodeMessage<A>) {
         let own_core = self.get_own_core();
