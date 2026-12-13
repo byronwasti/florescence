@@ -279,12 +279,39 @@ where
         }
     }
 
-    // TODO: This is an inefficient method
+    // TODO: efficiency
     fn maybe_create_transposition_if_leader(&mut self) -> Option<()> {
         if !self.is_own_origin() {
             return None
         }
 
+        let mut best = (self.origin_hash(), self.get_own_core().unique_count());
+
+        let (new_origin, _) = self.cores()
+            .fold(best, |best, (origin, core)| {
+                let uc = core.unique_count();
+                match best.1.cmp(&uc) {
+                    Ordering::Less => {
+                        (*origin, uc)
+                    }
+                    Ordering::Greater => {
+                        best
+                    }
+                    Ordering::Equal => {
+                        if *origin > best.0 {
+                            (*origin, uc)
+                        } else {
+                            best
+                        }
+                    }
+                }
+            });
+
+        if new_origin == self.origin_hash() {
+            return None
+        }
+        
+        /*
         info!("Checking if should switch create transposition");
         let (new_origin, new_core) = self
             .cores
@@ -294,18 +321,19 @@ where
                     && c.unique_count() >= self.get_own_core().unique_count()
             })
             .max_by_key(|(_, c)| c.unique_count())?;
+        */
 
         info!("Transposing {:?} to {:?}", self.origin_hash(), new_origin);
-        assert_ne!(*new_origin, self.origin_hash());
+        assert_ne!(new_origin, self.origin_hash());
+        self.reincarnation_count += 1;
         
-
+        let new_core = self.get_core(&new_origin).unwrap();
         let (new_id, _) = new_core.get_peer(self.uuid()).unwrap();
 
-        self.reincarnation_count += 1;
         let max_ts = new_core.timestamp().get_max(&new_id).unwrap();
         let None = self.transpositions.insert(
             self.origin_hash(),
-            (*new_origin, new_id.clone(), max_ts)
+            (new_origin, new_id.clone(), max_ts)
         ) else {
             panic!("Double transposition");
         };

@@ -111,7 +111,7 @@ where
 
     #[tracing::instrument(skip_all, fields(origin=self.origin_hash().u64()))]
     pub fn heartbeat_message(&self) -> CoreMessage<A> {
-        info!("Heartbeat message");
+        debug!("Heartbeat message");
         CoreMessage {
             timestamp: self.core_map.timestamp().clone(),
             origin_hash: self.origin_hash(),
@@ -124,7 +124,7 @@ where
     // NOTE: Degrades to be heartbeat_message() if the timestamps are equal
     #[tracing::instrument(skip_all, fields(origin=self.origin_hash().u64(), timestamp))]
     pub fn update_message(&self, timestamp: &EventTree) -> CoreMessage<A> {
-        info!("Update message");
+        debug!("Update message");
         let mut msg = self.heartbeat_message();
         msg.patch = self.core_map.diff(timestamp);
         msg
@@ -320,7 +320,7 @@ where
 
     #[tracing::instrument(skip(self))]
     fn recycle_dead_peers(&mut self, own_id: &IdTree) -> Option<IdTree> {
-        info!("Recycling old IDs");
+        debug!("Recycling old IDs");
         let dead_peers: Option<IdTree> = self
             .core_map
             .iter()
