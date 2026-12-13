@@ -89,6 +89,7 @@ where
         NodeMessage {
             uuid: self.uuid(),
             addr: self.addr().clone(),
+            origin_hash: self.origin_hash(),
             core_msgs,
             req_join: None,
             transpositions: BTreeMap::new(),
@@ -118,18 +119,28 @@ where
         // 6. If Leader: Is there a better origin? else add peer if requested
         let mut origin_better = None;
         if let Some(origin) = self.find_better_origin() && self.is_own_origin() {
-            // 6a. Better origin out there, try to join
-            origin_better = Some(origin);
+            // 6a. Better origin out there, try to join iff peer is of origin
+            if message.origin_hash == origin {
+                origin_better = Some(origin);
+            }
         } else {
             // 6b. Add Peer if there isn't better
             self.add_peer_if_req(&message);
         }
+
         // 7. Calculate Diff
-        self.calculate_diff(&message);
+        let core_msgs = self.calculate_diff(&message);
 
         // 8. Send message back
-        if let Some(origin_better) = origin_better {
-            todo!()
+        if !core_msgs.is_empty() || origin_better.is_some() {
+            Some(NodeMessage {
+                uuid: self.uuid(),
+                addr: self.addr().clone(),
+                origin_hash: self.origin_hash(),
+                core_msgs,
+                req_join: origin_better,
+                transpositions: BTreeMap::new(),
+            })
         } else {
             None
         }
@@ -451,11 +462,34 @@ where
     */
 
     fn add_peer_if_req(&mut self, message: &NodeMessage<A>) {
-        todo!()
+        let own_core = self.get_own_core();
+        if own_core.get_peer(message.uuid).is_none() {
+            self.split_id_for_peer(message.uuid, message.addr.clone());
+        }
     }
 
-    fn calculate_diff(&self, message: &NodeMessage<A>) {
-        todo!()
+    // TODO: Use membership_hash
+    fn calculate_diff(&self, message: &NodeMessage<A>) -> Vec<CoreMessage<A>> {
+        let mut all_match = true;
+        let mut res = vec![];
+        let mut unseen = self.cores().map(|(o, _)| o).collect::<HashSet<_>>();
+        for patch in message.core_msgs.iter() {
+            unseen.remove(&patch.origin_hash);
+            let core = self.get_core(&patch.origin_hash).unwrap();
+            let msg = core.update_message(&patch.timestamp);
+            if msg.patch.is_some() {
+                all_match = false;
+            }
+            res.push(msg);
+        }
+
+        for origin_hash in unseen.iter() {
+            let core = self.get_core(origin_hash).unwrap();
+            let msg = core.heartbeat_message();
+            res.push(msg);
+        }
+
+        res
     }
 
     fn find_better_origin(&self) -> Option<OriginHash> {
@@ -532,6 +566,10 @@ where
         self.cores.get_mut(&self.origin_hash()).unwrap()
     }
 
+    pub fn get_core(&self, origin: &OriginHash) -> Option<&PollinationCore<A>> {
+        self.cores.get(&origin)
+    }
+
     pub fn get_or_default_core_mut(&mut self, origin: OriginHash) -> &mut PollinationCore<A> {
         let entry = self.cores.entry(origin);
         entry.or_insert(PollinationCore::empty(origin))
@@ -561,6 +599,7 @@ where
 pub struct NodeMessage<A> {
     pub uuid: Uuid,
     pub addr: A,
+    pub origin_hash: OriginHash,
     // TODO: This makes more sense as a hashmap
     pub core_msgs: Vec<CoreMessage<A>>,
     pub req_join: Option<OriginHash>,

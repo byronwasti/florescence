@@ -100,6 +100,15 @@ where
 
     /** Messages **/
 
+    // TODO: Better name
+    // TODO: Include membership_hash check
+    pub fn find_response_msg(&self, timestamp: &EventTree) -> Option<CoreMessage<A>> {
+        let patch = self.core_map.diff(timestamp)?;
+        let mut msg = self.heartbeat_message();
+        msg.patch = Some(patch);
+        Some(msg)
+    }
+
     #[tracing::instrument(skip_all, fields(origin=self.origin_hash().u64()))]
     pub fn heartbeat_message(&self) -> CoreMessage<A> {
         info!("Heartbeat message");
