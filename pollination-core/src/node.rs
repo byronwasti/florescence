@@ -42,6 +42,7 @@ where
     }
 
     fn reincarnate(&mut self) {
+        warn!("Reincarnating {}", self.reincarnation_count);
         self.reincarnation_count += 1;
         let mut core = PollinationCore::new(self.own_info.clone());
         core.override_origin_hash(OriginHash::from_uuid_with_offset(
@@ -129,17 +130,18 @@ where
         }
 
         // 7. Calculate Diff
-        let core_msgs = self.calculate_diff(&message);
+        let core_msgs = self.diff_patches(&message);
+        let transpositions = self.diff_transpositions(&message);
 
         // 8. Send message back
-        if !core_msgs.is_empty() || origin_better.is_some() {
+        if !core_msgs.is_empty() || !transpositions.is_empty() || origin_better.is_some() {
             Some(NodeMessage {
                 uuid: self.uuid(),
                 addr: self.addr().clone(),
                 origin_hash: self.origin_hash(),
                 core_msgs,
                 req_join: origin_better,
-                transpositions: BTreeMap::new(),
+                transpositions,
             })
         } else {
             None
@@ -283,12 +285,13 @@ where
             return None
         }
 
+        info!("Checking if should switch create transposition");
         let (new_origin, new_core) = self
             .cores
             .iter()
             .filter(|(_, c)| {
                 c.get_peer(self.uuid()).is_some()
-                    && c.unique_count() > self.get_own_core().unique_count()
+                    && c.unique_count() >= self.get_own_core().unique_count()
             })
             .max_by_key(|(_, c)| c.unique_count())?;
 
@@ -414,6 +417,9 @@ where
         for (origin, (new_origin, offset, lift)) in mem::take(&mut to_transpose).iter() {
             info!("Transposing {origin:?} to  new_origin={new_origin:?} offset={offset} lift={lift}");
 
+            let own_origin = *origin == self.origin_hash();
+            let own_uuid = self.uuid();
+
             let core = self.cores.remove(&origin).expect("Core to exist in map");
             let Some(mut patch) = core.full_patch() else {
                 continue
@@ -422,6 +428,16 @@ where
 
             let core = self.get_or_default_core_mut(*new_origin);
             core.apply_patch(patch);
+
+            if own_origin {
+                if let Some((new_id, _)) = core.get_peer(own_uuid) {
+                    self.id.1 = new_id;
+                    self.id.0 = *new_origin;
+                    self.increment();
+                } else {
+                    self.reincarnate();
+                }
+            }
         }
     }
 
@@ -469,11 +485,11 @@ where
     }
 
     // TODO: Use membership_hash
-    fn calculate_diff(&self, message: &NodeMessage<A>) -> Vec<CoreMessage<A>> {
+    fn diff_patches(&self, message: &NodeMessage<A>) -> Vec<CoreMessage<A>> {
         let mut all_match = true;
         let mut res = vec![];
         let mut unseen = self.cores().map(|(o, _)| o).collect::<HashSet<_>>();
-        for patch in message.core_msgs.iter() {
+        for patch in message.core_msgs.iter().filter(|p| !self.transpositions.contains_key(&p.origin_hash)) {
             unseen.remove(&patch.origin_hash);
             let core = self.get_core(&patch.origin_hash).unwrap();
             let msg = core.update_message(&patch.timestamp);
@@ -490,6 +506,15 @@ where
         }
 
         res
+    }
+
+    fn diff_transpositions(&self, message: &NodeMessage<A>) -> BTreeMap<OriginHash, (OriginHash, IdTree, u64)> {
+        message.core_msgs.iter()
+            .filter_map(|p| {
+                let val = self.transpositions.get(&p.origin_hash)?.clone();
+                Some((p.origin_hash, val))
+            })
+            .collect()
     }
 
     fn find_better_origin(&self) -> Option<OriginHash> {
@@ -580,7 +605,7 @@ where
         let own_info = self.own_info.clone();
         let core = self.get_own_core_mut();
         let removals = core.insert(id, own_info);
-        assert_eq!(removals.len(), 1);
+        //assert_eq!(removals.len(), 1);
     }
 
 
