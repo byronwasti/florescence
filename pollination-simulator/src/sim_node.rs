@@ -29,8 +29,14 @@ impl<S: Simulee> SimNode<S> {
         self.simulee.as_ref()
     }
 
-    pub fn push_mailbox(&mut self, from: NodeIndex, message: S::Message, delivery_time: u64) {
-        self.mailbox.push(from, message, delivery_time);
+    pub fn push_mailbox(
+        &mut self,
+        from: NodeIndex,
+        message: S::Message,
+        delivery_time: u64,
+        tie_break: u64,
+    ) {
+        self.mailbox.push(from, message, delivery_time, tie_break);
     }
 
     pub fn step<R: Rng + ?Sized>(
@@ -80,7 +86,7 @@ impl<S: Simulee> SimNode<S> {
             if delivered {
                 Some(mail)
             } else {
-                self.mailbox.push_mail_front(mail);
+                self.mailbox.push_mail(mail);
                 None
             }
         } else {

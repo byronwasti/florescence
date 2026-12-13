@@ -10,7 +10,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone)]
 pub struct SimulatedPollinationNode {
     inner: PollinationNode<NodeIndex>,
-    first_heartbeat: bool,
+    last_heartbeat_time: u64,
 }
 
 impl SimulatedPollinationNode {
@@ -36,7 +36,7 @@ impl Simulee for SimulatedPollinationNode {
         let inner = PollinationNode::new(Uuid::from_u128(rng.random()), id);
         Self {
             inner,
-            first_heartbeat: false,
+            last_heartbeat_time: rng.random_range(0..100),
         }
     }
 
@@ -54,17 +54,15 @@ impl Simulee for SimulatedPollinationNode {
 
         if delivery.is_some() {
             events.push(StepOptions::HandleMessage);
-            weights.push(100);
+            weights.push(1000);
         }
 
-        events.push(StepOptions::Heartbeat);
-        weights.push(if !self.first_heartbeat {
-            todo!("More accurate heartbeat");
-            self.first_heartbeat = true;
-            200
-        } else {
-            2
-        });
+        // TODO: Make this number configurable
+        if wall_time - self.last_heartbeat_time > 50 {
+            events.push(StepOptions::Heartbeat);
+            weights.push(100);
+            self.last_heartbeat_time = wall_time;
+        }
 
         events.push(StepOptions::Skip);
         weights.push(1);

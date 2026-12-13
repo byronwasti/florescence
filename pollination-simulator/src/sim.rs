@@ -1,5 +1,5 @@
 use petgraph::{graph::NodeIndex, stable_graph::StableGraph};
-use rand::{Rng, SeedableRng, seq::SliceRandom};
+use rand::{Rng, RngExt, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha12Rng;
 use rand_distr::{Distribution, Poisson};
 use thiserror::Error;
@@ -84,8 +84,9 @@ impl<S: Simulee> Sim<S> {
 
         for (id, msg) in record.msgs_out.iter() {
             let delivery_time = self.random_delivery_time();
+            let tie_break = self.rng.random();
             let node = self.nodes.node_weight_mut(*id).expect("Node to exist");
-            node.push_mailbox(record.id, msg.clone(), delivery_time);
+            node.push_mailbox(record.id, msg.clone(), delivery_time, tie_break);
         }
     }
 
