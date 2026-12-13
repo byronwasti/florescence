@@ -52,6 +52,8 @@ impl Default for DurableState {
                 node_count: 3,
                 seed: 1234,
                 message_queue_size: 5,
+                message_latency: 15,
+                message_jitter: 1,
                 custom: PollinationConfig {
                     rand_robin_count: 2,
                 },
@@ -520,6 +522,7 @@ fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<NodeMessage<NodeIndex>>>) {
     };
 
     ui.label(format!("From: {:?}", msg.from));
+    ui.label(format!("Delivery: {}", msg.delivery_time));
     draw_msg(ui, &msg.msg);
 
     ui.collapsing("struct", |ui| {

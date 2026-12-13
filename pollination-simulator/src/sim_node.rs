@@ -29,8 +29,8 @@ impl<S: Simulee> SimNode<S> {
         self.simulee.as_ref()
     }
 
-    pub fn push_mailbox(&mut self, from: NodeIndex, message: S::Message) {
-        self.mailbox.push(from, message);
+    pub fn push_mailbox(&mut self, from: NodeIndex, message: S::Message, delivery_time: u64) {
+        self.mailbox.push(from, message, delivery_time);
     }
 
     pub fn step<R: Rng + ?Sized>(
@@ -47,7 +47,7 @@ impl<S: Simulee> SimNode<S> {
             .ok_or(SimNodeError::Panic("No simulee available.".to_string()))?
             .clone();
 
-        let mut delivery = self.mailbox.get_delivery();
+        let mut delivery = self.mailbox.get_delivery(wall_time);
 
         let mut simulee = self
             .simulee

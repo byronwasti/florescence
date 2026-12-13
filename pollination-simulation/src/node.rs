@@ -46,17 +46,20 @@ impl Simulee for SimulatedPollinationNode {
         rng: &mut R,
         config: &Config<Self::Config>,
         nodes: &[NodeIndex],
-        _wall_time: u64,
+        wall_time: u64,
         delivery: &mut Option<Delivery<Self::Message>>,
     ) -> Option<(Self::HistoricalEvent, Vec<(NodeIndex, Self::Message)>)> {
         let mut events = vec![];
         let mut weights = vec![];
 
-        events.push(StepOptions::HandleMessage);
-        weights.push(100);
+        if delivery.is_some() {
+            events.push(StepOptions::HandleMessage);
+            weights.push(100);
+        }
 
         events.push(StepOptions::Heartbeat);
         weights.push(if !self.first_heartbeat {
+            todo!("More accurate heartbeat");
             self.first_heartbeat = true;
             200
         } else {
@@ -64,7 +67,7 @@ impl Simulee for SimulatedPollinationNode {
         });
 
         events.push(StepOptions::Skip);
-        weights.push(5);
+        weights.push(1);
 
         let dist = WeightedIndex::new(&weights).expect("Invalid random weights");
         let event = events[dist.sample(rng)];

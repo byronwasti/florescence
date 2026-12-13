@@ -3,7 +3,6 @@ use std::collections::VecDeque;
 
 #[derive(Debug, Default)]
 pub struct Mailbox<Message> {
-    counter: u64,
     size: usize,
     inner: VecDeque<Mail<Message>>,
 }
@@ -11,15 +10,13 @@ pub struct Mailbox<Message> {
 impl<Message> Mailbox<Message> {
     pub fn new(size: usize) -> Mailbox<Message> {
         Self {
-            counter: 0,
             size,
             inner: VecDeque::new(),
         }
     }
 
-    pub fn push(&mut self, from: NodeIndex, msg: Message) {
-        self.inner.push_back(Mail::new(from, msg));
-        self.counter += 1;
+    pub fn push(&mut self, from: NodeIndex, msg: Message, delivery_time: u64) {
+        self.inner.push_back(Mail::new(from, msg, delivery_time));
     }
 
     pub fn push_mail(&mut self, mail: Mail<Message>) {
@@ -35,7 +32,8 @@ impl<Message> Mailbox<Message> {
     }
 
     /// Returns a tuple of (Mail, Delivery) to fascillitate history.
-    pub fn get_delivery(&mut self) -> Option<Delivery<Message>> {
+    pub fn get_delivery(&mut self, wall_time: u64) -> Option<Delivery<Message>> {
+        todo!("Delivery needs to factor in walltime");
         let mail = self.inner.pop_front()?;
         Some(Delivery {
             delivered: false,
@@ -74,10 +72,15 @@ impl<Message: Clone> Delivery<Message> {
 pub struct Mail<Message> {
     pub from: NodeIndex,
     pub msg: Message,
+    pub delivery_time: u64,
 }
 
 impl<M> Mail<M> {
-    pub fn new(from: NodeIndex, msg: M) -> Mail<M> {
-        Self { from, msg }
+    pub fn new(from: NodeIndex, msg: M, delivery_time: u64) -> Mail<M> {
+        Self {
+            from,
+            msg,
+            delivery_time,
+        }
     }
 }

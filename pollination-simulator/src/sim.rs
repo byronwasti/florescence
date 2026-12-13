@@ -1,6 +1,7 @@
 use petgraph::{graph::NodeIndex, stable_graph::StableGraph};
 use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha12Rng;
+use rand_distr::{Distribution, Poisson};
 use thiserror::Error;
 
 use crate::{config::*, history::*, sim_node::*, traits::*};
@@ -79,11 +80,18 @@ impl<S: Simulee> Sim<S> {
         let HistoricalRecord::NodeEvent(record) = record else {
             return;
         };
+        let wall_time = self.history().wall_time();
 
         for (id, msg) in record.msgs_out.iter() {
+            let delivery_time = self.random_delivery_time();
             let node = self.nodes.node_weight_mut(*id).expect("Node to exist");
-            node.push_mailbox(record.id, msg.clone());
+            node.push_mailbox(record.id, msg.clone(), delivery_time);
         }
+    }
+
+    fn random_delivery_time(&mut self) -> u64 {
+        let poi = Poisson::new(self.config.message_jitter as f64).unwrap();
+        self.config.message_latency + poi.sample(&mut self.rng) as u64
     }
 
     fn random_ordering(&mut self) -> Vec<NodeIndex> {
