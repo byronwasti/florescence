@@ -204,6 +204,9 @@ where
     #[tracing::instrument(skip_all)]
     #[deprecated]
     pub fn apply_patch(&mut self, patch: Patch<NodeInfo<A>>) {
+        // TODO: Do something with the return here?
+        self.core_map.apply(patch);
+        /*
         let own_map_tree = self.core_map.to_itc_map_tree();
         let peer_map = ItcMap::from_patch(patch);
         let peer_map_tree = peer_map.to_itc_map_tree();
@@ -236,6 +239,7 @@ where
         if !self.core_map.is_complete() {
             error!("Core_map is incomplete after patch; will crash");
         }
+        */
     }
 
     /// Returns whether or not peers were added
@@ -270,7 +274,8 @@ where
     // information to the map.
     pub fn add_peers(&mut self, own_id: &IdTree, mut peers: Vec<NodeInfo<A>>) -> IdTree {
         // TODO: Efficiency
-        let mut peers: Vec<_> = peers.drain(..)
+        let mut peers: Vec<_> = peers
+            .drain(..)
             .filter(|p| find_first_valid_id(&self.core_map, p.uuid).is_none())
             .collect();
 
@@ -312,13 +317,13 @@ where
         }
 
         for (id, mut value) in to_remove.drain(..) {
-            info!("Marking duplicate as dead: id={id} value={value}");
+            debug!("Marking duplicate as dead: id={id} value={value}");
             value.status = NodeStatus::Dead;
             self.insert(id, value);
         }
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     fn recycle_dead_peers(&mut self, own_id: &IdTree) -> Option<IdTree> {
         debug!("Recycling old IDs");
         let dead_peers: Option<IdTree> = self
@@ -337,7 +342,7 @@ where
             return None;
         };
 
-        info!("Dead peers, attempting to recycle");
+        debug!("Dead peers, attempting to recycle");
         let new_id = crate::recycling::recycle_ids(own_id.clone(), dead_peers);
         if *own_id != new_id {
             info!("Old IDs recycled, new_id={new_id}");

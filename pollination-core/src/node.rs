@@ -3,14 +3,16 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    mem,
     cmp::Ordering,
     collections::{BTreeMap, HashSet},
     fmt::Debug,
+    mem,
 };
-use tracing::{info, warn, debug};
+use tracing::{debug, info, warn};
 use treeclocks::{EventTree, IdTree};
 use uuid::Uuid;
+
+pub type TranspositionMap = BTreeMap<OriginHash, (OriginHash, IdTree, u64)>;
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -18,7 +20,7 @@ pub struct PollinationNode<A> {
     own_info: NodeInfo<A>,
     id: (OriginHash, IdTree),
     cores: BTreeMap<OriginHash, PollinationCore<A>>,
-    transpositions: BTreeMap<OriginHash, (OriginHash, IdTree, u64)>,
+    transpositions: TranspositionMap,
     reincarnation_count: u64,
 }
 
@@ -75,14 +77,14 @@ where
         &self.id.1
     }
 
-    pub fn cores(&self) -> impl Iterator<Item=(&OriginHash, &PollinationCore<A>)> {
+    pub fn cores(&self) -> impl Iterator<Item = (&OriginHash, &PollinationCore<A>)> {
         self.cores.iter()
     }
 
-    pub fn transpositions(&self) -> &BTreeMap<OriginHash, (OriginHash, IdTree, u64)> {
+    pub fn transpositions(&self) -> &TranspositionMap {
         &self.transpositions
     }
-        
+
     #[tracing::instrument(skip_all, fields(addr=?self.addr()))]
     pub fn heartbeat_message(&mut self) -> NodeMessage<A> {
         let core_msgs = self.cores.values().map(|c| c.heartbeat_message()).collect();
@@ -119,7 +121,9 @@ where
 
         // 6. If Leader: Is there a better origin? else add peer if requested
         let mut origin_better = None;
-        if let Some(origin) = self.find_better_origin() && self.is_own_origin() {
+        if let Some(origin) = self.find_better_origin()
+            && self.is_own_origin()
+        {
             // 6a. Better origin out there, try to join iff peer is of origin
             if message.origin_hash == origin {
                 origin_better = Some(origin);
@@ -282,21 +286,19 @@ where
     // TODO: efficiency
     fn maybe_create_transposition_if_leader(&mut self) -> Option<()> {
         if !self.is_own_origin() {
-            return None
+            return None;
         }
 
         let mut best = (self.origin_hash(), self.get_own_core().unique_count());
 
-        let (new_origin, _) = self.cores()
+        let (new_origin, _) = self
+            .cores()
+            .filter(|(origin, core)| core.get_peer(self.uuid()).is_some())
             .fold(best, |best, (origin, core)| {
                 let uc = core.unique_count();
                 match best.1.cmp(&uc) {
-                    Ordering::Less => {
-                        (*origin, uc)
-                    }
-                    Ordering::Greater => {
-                        best
-                    }
+                    Ordering::Less => (*origin, uc),
+                    Ordering::Greater => best,
                     Ordering::Equal => {
                         if *origin > best.0 {
                             (*origin, uc)
@@ -308,9 +310,9 @@ where
             });
 
         if new_origin == self.origin_hash() {
-            return None
+            return None;
         }
-        
+
         /*
         info!("Checking if should switch create transposition");
         let (new_origin, new_core) = self
@@ -323,18 +325,22 @@ where
             .max_by_key(|(_, c)| c.unique_count())?;
         */
 
-        info!("Transposing {:?} to {:?}", self.origin_hash(), new_origin);
+        info!(
+            "Creating transposition: {:?} to {:?}",
+            self.origin_hash(),
+            new_origin
+        );
         assert_ne!(new_origin, self.origin_hash());
         self.reincarnation_count += 1;
-        
+
         let new_core = self.get_core(&new_origin).unwrap();
         let (new_id, _) = new_core.get_peer(self.uuid()).unwrap();
 
         let max_ts = new_core.timestamp().get_max(&new_id).unwrap();
-        let None = self.transpositions.insert(
-            self.origin_hash(),
-            (new_origin, new_id.clone(), max_ts)
-        ) else {
+        let None = self
+            .transpositions
+            .insert(self.origin_hash(), (new_origin, new_id.clone(), max_ts))
+        else {
             panic!("Double transposition");
         };
 
@@ -373,7 +379,7 @@ where
             if self.is_own_origin() {
                 info!("Transposing self...");
                 self.reincarnation_count += 1;
-                
+
                 let max_ts = new_core.timestamp().get_max(&new_id).unwrap();
                 self.transpositions.insert(
                     self.origin_hash(),
@@ -390,7 +396,7 @@ where
     */
 
     // TODO: Efficiency
-    fn transpositions_sync(&mut self, transpositions: Option<&BTreeMap<OriginHash, (OriginHash, IdTree, u64)>>) {
+    fn transpositions_sync(&mut self, transpositions: Option<&TranspositionMap>) {
         if let Some(transpositions) = transpositions {
             self.transpositions_merge(transpositions);
         }
@@ -398,10 +404,12 @@ where
         self.transpositions_apply();
     }
 
-    fn transpositions_merge(&mut self, transpositions: &BTreeMap<OriginHash, (OriginHash, IdTree, u64)>) {
+    fn transpositions_merge(&mut self, transpositions: &TranspositionMap) {
         for (origin, val) in transpositions.iter() {
             if let Some(prev_val) = self.transpositions.insert(*origin, val.clone()) {
-                assert_eq!(prev_val, val.clone());
+                // TODO: Because we flatten we can't assert its the same, but we can assert
+                // that the end result is the same.
+                //assert_eq!(prev_val, val.clone());
             }
         }
     }
@@ -443,14 +451,16 @@ where
             })
             .collect();
         for (origin, (new_origin, offset, lift)) in mem::take(&mut to_transpose).iter() {
-            info!("Transposing {origin:?} to  new_origin={new_origin:?} offset={offset} lift={lift}");
+            debug!(
+                "Transposing {origin:?} to  new_origin={new_origin:?} offset={offset} lift={lift}"
+            );
 
             let own_origin = *origin == self.origin_hash();
             let own_uuid = self.uuid();
 
             let core = self.cores.remove(&origin).expect("Core to exist in map");
             let Some(mut patch) = core.full_patch() else {
-                continue
+                continue;
             };
             patch.transpose(offset, *lift);
 
@@ -517,7 +527,11 @@ where
         let mut all_match = true;
         let mut res = vec![];
         let mut unseen = self.cores().map(|(o, _)| o).collect::<HashSet<_>>();
-        for patch in message.core_msgs.iter().filter(|p| !self.transpositions.contains_key(&p.origin_hash)) {
+        for patch in message
+            .core_msgs
+            .iter()
+            .filter(|p| !self.transpositions.contains_key(&p.origin_hash))
+        {
             unseen.remove(&patch.origin_hash);
             let core = self.get_core(&patch.origin_hash).unwrap();
             let msg = core.update_message(&patch.timestamp);
@@ -536,8 +550,10 @@ where
         res
     }
 
-    fn diff_transpositions(&self, message: &NodeMessage<A>) -> BTreeMap<OriginHash, (OriginHash, IdTree, u64)> {
-        message.core_msgs.iter()
+    fn diff_transpositions(&self, message: &NodeMessage<A>) -> TranspositionMap {
+        message
+            .core_msgs
+            .iter()
             .filter_map(|p| {
                 let val = self.transpositions.get(&p.origin_hash)?.clone();
                 Some((p.origin_hash, val))
@@ -558,19 +574,17 @@ where
             .unwrap();
 
         match own_core.unique_count().cmp(&max_core.unique_count()) {
-            Ordering::Equal => {
-                match own_core.origin_hash().cmp(&max_core.origin_hash()) {
-                    Ordering::Equal => {
-                        if own_core.membership_hash() >= max_core.membership_hash() {
-                            None
-                        } else {
-                            Some(max_core.origin_hash())
-                        }
+            Ordering::Equal => match own_core.origin_hash().cmp(&max_core.origin_hash()) {
+                Ordering::Equal => {
+                    if own_core.membership_hash() >= max_core.membership_hash() {
+                        None
+                    } else {
+                        Some(max_core.origin_hash())
                     }
-                    Ordering::Less => Some(max_core.origin_hash()),
-                    Ordering::Greater => None,
                 }
-            }
+                Ordering::Less => Some(max_core.origin_hash()),
+                Ordering::Greater => None,
+            },
             Ordering::Less => Some(max_core.origin_hash()),
             Ordering::Greater => None,
         }
@@ -590,7 +604,11 @@ where
         self.increment();
     }
 
-    fn merge_origin_into_self(&mut self, uuid: Uuid, peer_ts: &EventTree) -> Option<CoreMessage<A>> {
+    fn merge_origin_into_self(
+        &mut self,
+        uuid: Uuid,
+        peer_ts: &EventTree,
+    ) -> Option<CoreMessage<A>> {
         // TODO: This is horribly inefficient
         let (_peer_origin, peer_core) = self
             .cores
@@ -636,7 +654,6 @@ where
         //assert_eq!(removals.len(), 1);
     }
 
-
     pub fn recycle(&mut self) {
         let own_id = self.id().clone();
         let uuid = self.uuid();
@@ -656,5 +673,5 @@ pub struct NodeMessage<A> {
     // TODO: This makes more sense as a hashmap
     pub core_msgs: Vec<CoreMessage<A>>,
     pub req_join: Option<OriginHash>,
-    pub transpositions: BTreeMap<OriginHash, (OriginHash, IdTree, u64)>,
+    pub transpositions: TranspositionMap,
 }

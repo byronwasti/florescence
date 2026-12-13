@@ -9,7 +9,7 @@ use egui_plot::{HoverPosition, Legend, Line, Plot, PlotPoints};
 use pollination_simulation::{
     node::{
         CoreMessage, NodeInfo, NodeMessage, PollinationConfig, PollinationCore, PollinationEvent,
-        PollinationNode, SimulatedPollinationNode,
+        PollinationNode, SimulatedPollinationNode, TranspositionMap,
     },
     treeclocks::ItcMap,
 };
@@ -479,7 +479,7 @@ fn draw_node_info(ui: &mut Ui, node: &PollinationNode<NodeIndex>) {
         node.origin_hash(),
         node.id()
     ));
-    ui.label(format!("Transpositions: {:?}", node.transpositions()));
+    draw_transpositions(ui, node.transpositions());
     for (origin, core) in node.cores() {
         ui.collapsing(format!("Origin {origin:?}"), |ui| {
             draw_core_info(ui, core);
@@ -530,6 +530,8 @@ fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<NodeMessage<NodeIndex>>>) {
 fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>) {
     ui.label(format!("Uuid: {}", msg.uuid));
     ui.label(format!("Addr: {:?}", msg.addr));
+    ui.label(format!("Origin: {:?}", msg.origin_hash));
+    draw_transpositions(ui, &msg.transpositions);
     for core_msg in msg.core_msgs.iter() {
         ui.collapsing(format!("Origin {:?}", core_msg.origin_hash), |ui| {
             draw_core_msg(ui, core_msg);
@@ -539,6 +541,14 @@ fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>) {
     if ui.button("Copy msg json to Clipboard").clicked() {
         ui.copy_text(serde_json::to_string(&msg).expect("Unable to serialize"));
     }
+}
+
+fn draw_transpositions(ui: &mut egui::Ui, transpositions: &TranspositionMap) {
+    ui.collapsing("Transpositions", |ui| {
+        for (origin, (to, id, lift)) in transpositions.iter() {
+            ui.label(format!("{origin:?} => {to:?}, {id}, {lift}"));
+        }
+    });
 }
 
 fn draw_core_msg(ui: &mut egui::Ui, msg: &CoreMessage<NodeIndex>) {
