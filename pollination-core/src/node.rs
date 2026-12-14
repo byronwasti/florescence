@@ -1,5 +1,6 @@
 use crate::{
     core::PollinationCore, message::CoreMessage, node_info::NodeInfo, origin_hash::OriginHash,
+    transpositions::TranspositionMap,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,7 +13,7 @@ use tracing::{debug, info, warn};
 use treeclocks::{EventTree, IdTree};
 use uuid::Uuid;
 
-pub type TranspositionMap = BTreeMap<OriginHash, (OriginHash, IdTree, u64)>;
+//pub type TranspositionMap = BTreeMap<OriginHash, (OriginHash, IdTree, u64)>;
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -38,7 +39,7 @@ where
             own_info,
             id: (origin, IdTree::One),
             cores,
-            transpositions: BTreeMap::new(),
+            transpositions: TranspositionMap::new(),
             reincarnation_count: 0,
         }
     }
@@ -95,7 +96,7 @@ where
             origin_hash: self.origin_hash(),
             core_msgs,
             req_join: None,
-            transpositions: BTreeMap::new(),
+            transpositions: TranspositionMap::new(),
         }
     }
 
@@ -217,84 +218,27 @@ where
     // TODO: Efficiency
     fn transpositions_sync(&mut self, transpositions: Option<&TranspositionMap>) {
         if let Some(transpositions) = transpositions {
-            self.transpositions_merge(transpositions);
+            self.transpositions.union(&transpositions);
         }
-        self.transpositions_flatten();
-        self.transpositions_apply();
-    }
 
-    fn transpositions_merge(&mut self, transpositions: &TranspositionMap) {
-        for (origin, val) in transpositions.iter() {
-            if let Some(prev_val) = self.transpositions.insert(*origin, val.clone()) {
-                // TODO: Because we flatten we can't assert its the same, but we can assert
-                // that the end result is the same.
-                //assert_eq!(prev_val, val.clone());
-            }
-        }
-    }
-
-    fn transpositions_flatten(&mut self) {
-        let mut edits: Vec<(OriginHash, (OriginHash, IdTree, u64))> = vec![];
-        for (&origin, (origin_to, id, lift)) in self.transpositions.iter() {
-            let mut origin_to_new = origin_to;
-            let mut id_new = id.clone();
-            let mut lift_new = *lift;
-            let mut changed = false;
-            while let Some((origin_f, id_f, lift_f)) = self.transpositions.get(&origin_to_new) {
-                changed = true;
-                origin_to_new = origin_f;
-                id_new = id_new.transpose(&id_f);
-                lift_new += lift_f;
-            }
-
-            if changed {
-                edits.push((origin, (*origin_to_new, id_new, lift_new)));
+        let mut to_remove = vec![];
+        let mut patches = vec![];
+        for (origin, core) in self.cores() {
+            if let Some(val) = self.transpositions().get(origin) {
+                to_remove.push(*origin);
+                let mut patch = core.full_patch().unwrap();
+                patch.transpose(&val.1, val.2);
+                patches.push((val.0, patch));
             }
         }
 
-        for (origin, new_val) in edits.drain(..) {
-            self.transpositions.insert(origin, new_val);
+        for origin in to_remove.drain(..) {
+            assert!(self.cores.remove(&origin).is_some());
         }
-    }
 
-    fn transpositions_apply(&mut self) {
-        let mut to_transpose: BTreeMap<_, _> = self
-            .cores
-            .iter()
-            .filter_map(|(origin, _)| {
-                if let Some(val) = self.transpositions.get(&origin) {
-                    Some((*origin, val.clone()))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for (origin, (new_origin, offset, lift)) in mem::take(&mut to_transpose).iter() {
-            debug!(
-                "Transposing {origin:?} to  new_origin={new_origin:?} offset={offset} lift={lift}"
-            );
-
-            let own_origin = *origin == self.origin_hash();
-            let own_uuid = self.uuid();
-
-            let core = self.cores.remove(&origin).expect("Core to exist in map");
-            let Some(mut patch) = core.full_patch() else {
-                continue;
-            };
-            patch.transpose(offset, *lift);
-
-            let core = self.get_or_default_core_mut(*new_origin);
-            core.apply_patch(patch);
-
-            if own_origin {
-                if let Some((new_id, _)) = core.get_peer(own_uuid) {
-                    self.id.1 = new_id;
-                    self.id.0 = *new_origin;
-                    self.increment();
-                } else {
-                    self.reincarnate();
-                }
-            }
+        for (origin, patch) in patches.drain(..) {
+            let core = self.get_or_default_core_mut(origin);
+            core.core_map_mut().apply(patch);
         }
     }
 
@@ -334,6 +278,10 @@ where
     }
 
     fn diff_transpositions(&self, message: &NodeMessage<A>) -> TranspositionMap {
+        // TODO: Figure out this method properly
+        self.transpositions.clone()
+
+        /*
         message
             .core_msgs
             .iter()
@@ -342,6 +290,7 @@ where
                 Some((p.origin_hash, val))
             })
             .collect()
+        */
     }
 
     fn find_better_origin(&self) -> Option<OriginHash> {
@@ -422,6 +371,11 @@ where
 
     pub fn get_core(&self, origin: &OriginHash) -> Option<&PollinationCore<A>> {
         self.cores.get(&origin)
+    }
+
+    pub fn get_or_default_core(&mut self, origin: OriginHash) -> &PollinationCore<A> {
+        let entry = self.cores.entry(origin);
+        entry.or_insert(PollinationCore::empty(origin))
     }
 
     pub fn get_or_default_core_mut(&mut self, origin: OriginHash) -> &mut PollinationCore<A> {
