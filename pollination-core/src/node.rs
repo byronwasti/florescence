@@ -139,11 +139,11 @@ where
         }
 
         // 7. Calculate Diff
-        let core_msgs = self.diff_patches(&message);
+        let (core_msgs, all_matched) = self.diff_patches(&message);
         let transpositions = self.diff_transpositions(&message);
 
         // 8. Send message back
-        if !core_msgs.is_empty() || !transpositions.is_empty() || origin_better.is_some() {
+        if !all_matched || !transpositions.is_empty() || origin_better.is_some() {
             Some(NodeMessage {
                 uuid: self.uuid(),
                 addr: self.addr().clone(),
@@ -278,7 +278,7 @@ where
     }
 
     // TODO: Use membership_hash
-    fn diff_patches(&self, message: &NodeMessage<A>) -> Vec<CoreMessage<A>> {
+    fn diff_patches(&self, message: &NodeMessage<A>) -> (Vec<CoreMessage<A>>, bool) {
         let mut all_match = true;
         let mut res = vec![];
         let mut unseen = self.cores().map(|(o, _)| o).collect::<HashSet<_>>();
@@ -303,27 +303,19 @@ where
             res.push(msg);
         }
 
-        if all_match { vec![] } else { res }
+        (res, all_match)
     }
 
     fn diff_transpositions(&self, message: &NodeMessage<A>) -> TranspositionMap {
-        // TODO: Figure out this method properly
-        if message.transpositions != self.transpositions {
-            self.transpositions.clone()
-        } else {
-            TranspositionMap::new()
+        let mut out = TranspositionMap::new();
+        for msg in message.core_msgs.iter() {
+            let origin = msg.origin_hash;
+            if let Some(val) = self.transpositions.get(&origin) {
+                out.insert(origin, val);
+            }
         }
 
-        /*
-        message
-            .core_msgs
-            .iter()
-            .filter_map(|p| {
-                let val = self.transpositions.get(&p.origin_hash)?.clone();
-                Some((p.origin_hash, val))
-            })
-            .collect()
-        */
+        out
     }
 
     fn find_better_origin(&mut self) -> Option<OriginHash> {

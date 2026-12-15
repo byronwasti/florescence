@@ -250,12 +250,15 @@ impl SimulatorApp {
                                                 draw_mail(ui, record.msg_in.as_ref(), offset);
                                             });
                                             ui.collapsing("Msgs Out", |ui| {
+                                                // TODO: Figure out how to get these to work
+                                                /*
                                                 for (idx, (node_idx, msg)) in
                                                     record.msgs_out.iter().enumerate()
                                                 {
                                                     ui.label(format!("For {node_idx:?}"));
                                                     draw_msg(ui, msg, idx + 100000);
                                                 }
+                                                */
                                             });
                                         },
                                     );
@@ -551,7 +554,7 @@ fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>, idx: usize) {
 }
 
 fn draw_transpositions(ui: &mut egui::Ui, transpositions: &TranspositionMap) {
-    ui.collapsing("", |ui| {
+    ui.collapsing("Transpositions", |ui| {
         for (origin, (to, id, lift)) in transpositions.iter() {
             ui.label(format!("{origin:?} => {to:?}, {id}, {lift}"));
         }

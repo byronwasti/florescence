@@ -42,9 +42,8 @@ impl TranspositionMap {
 
     /*
     pub fn diff(&self, other: &Self) -> Self {
-        // TODO: Figure this out. Tricky part is following the graph (you want to send the full
+        // TODO: This should be better. Tricky part is following the graph (you want to send the full
         // path; though is that even necessary?)
-        /*
         let inner = self.inner
             .iter()
             .filter_map(|val| {
@@ -53,14 +52,10 @@ impl TranspositionMap {
                 } else {
                     None
                 }
-            })
-            .flat_map(|(origin, val)| {
-
-            })
-        */
+            }).collect();
 
         Self {
-            inner: self.inner.clone(),
+            inner,
         }
     }
     */
