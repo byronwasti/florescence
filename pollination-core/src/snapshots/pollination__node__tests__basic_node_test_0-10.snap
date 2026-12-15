@@ -1,0 +1,11 @@
+---
+source: pollination-core/src/node.rs
+expression: msg
+---
+
+            uuid=eb06c0df-c501-4800-852e-a9f619cd8163
+            addr=1,
+            origin_hash=OriginHash(12511127284433872445),
+            core_msgs=PollinationMessage {timestamp=2 origin_hash=4830517112762767419 membership_hash=4830517112762767419 unique_count=1 patch=None }, PollinationMessage {timestamp=(2, 1, 0) origin_hash=12511127284433872445 membership_hash=6079405770311367060 unique_count=2 patch=TS:(2, 1, 0) INNER:(0, 1): { 0::6008eb2a-7387-41d6-976d-6c66904d19c6 timestamp=1 status=Healthy }, (1, 0): { 1::eb06c0df-c501-4800-852e-a9f619cd8163 timestamp=1 status=Healthy } }
+            req_join=None
+            transpositions=

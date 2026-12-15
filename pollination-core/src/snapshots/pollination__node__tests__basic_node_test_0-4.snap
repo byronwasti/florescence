@@ -1,0 +1,11 @@
+---
+source: pollination-core/src/node.rs
+expression: msg
+---
+
+            uuid=6008eb2a-7387-41d6-976d-6c66904d19c6
+            addr=0,
+            origin_hash=OriginHash(4830517112762767419),
+            core_msgs=PollinationMessage {timestamp=2 origin_hash=4830517112762767419 membership_hash=4830517112762767419 unique_count=1 patch=None }
+            req_join=None
+            transpositions=

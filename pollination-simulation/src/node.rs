@@ -11,6 +11,7 @@ use uuid::Uuid;
 pub struct SimulatedPollinationNode {
     inner: PollinationNode<NodeIndex>,
     last_heartbeat_time: u64,
+    last_join_req_time: u64,
 }
 
 impl SimulatedPollinationNode {
@@ -37,6 +38,7 @@ impl Simulee for SimulatedPollinationNode {
         Self {
             inner,
             last_heartbeat_time: rng.random_range(0..100),
+            last_join_req_time: 0,
         }
     }
 
@@ -62,6 +64,13 @@ impl Simulee for SimulatedPollinationNode {
             events.push(StepOptions::Heartbeat);
             weights.push(100);
             self.last_heartbeat_time = wall_time;
+        }
+
+        if self.inner.sent_join_req {
+            if wall_time - self.last_join_req_time > 100 {
+                self.last_join_req_time = wall_time;
+                self.inner.sent_join_req = false;
+            }
         }
 
         events.push(StepOptions::Skip);

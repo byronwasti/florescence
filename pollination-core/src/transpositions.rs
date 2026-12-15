@@ -81,3 +81,15 @@ impl TranspositionMap {
         self.inner.iter()
     }
 }
+
+impl std::fmt::Display for TranspositionMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::result::Result<(), std::fmt::Error> {
+        let map = self
+            .inner
+            .iter()
+            .map(|(origin, (to, id, lift))| format!("{origin:?} => ({to:?}, {id}, {lift})"))
+            .collect::<Vec<_>>();
+        let map = map.join(", ");
+        write!(f, "{map}")
+    }
+}

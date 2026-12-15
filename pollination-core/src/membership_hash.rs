@@ -39,6 +39,7 @@ impl MembershipHash {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use treeclocks::IdTree;
     use uuid::Uuid;
 
     #[test]

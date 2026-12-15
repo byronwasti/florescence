@@ -23,6 +23,9 @@ pub struct PollinationNode<A> {
     cores: BTreeMap<OriginHash, PollinationCore<A>>,
     transpositions: TranspositionMap,
     reincarnation_count: u64,
+
+    // TODO: Is this necessary?
+    pub sent_join_req: bool,
 }
 
 impl<A> PollinationNode<A>
@@ -41,6 +44,7 @@ where
             cores,
             transpositions: TranspositionMap::new(),
             reincarnation_count: 0,
+            sent_join_req: false,
         }
     }
 
@@ -155,17 +159,20 @@ where
 
     fn merge_patches(&mut self, patches: &mut [CoreMessage<A>]) {
         for patch in patches.iter() {
+            debug!("Attempting to apply update from {:?}", patch.origin_hash);
             let patched_core = self.get_or_default_core_mut(patch.origin_hash);
             if let Some(patch) = &patch.patch {
                 let (added, removed) = patched_core.core_map_mut().apply(patch.clone());
                 debug!("added={added:?} removed={removed:?}");
+            } else {
+                debug!("No patch in message");
             }
         }
     }
 
     // TODO: efficiency
     fn maybe_create_transposition_if_leader(&mut self) -> Option<()> {
-        if !self.is_own_origin() {
+        if !self.is_own_origin() || self.sent_join_req {
             return None;
         }
 
@@ -226,26 +233,47 @@ where
         for (origin, core) in self.cores() {
             if let Some(val) = self.transpositions().get(origin) {
                 to_remove.push(*origin);
-                let mut patch = core.full_patch().unwrap();
+                let Some(mut patch) = core.full_patch() else {
+                    continue;
+                };
                 patch.transpose(&val.1, val.2);
                 patches.push((val.0, patch));
             }
         }
 
+        let mut own_removed = false;
         for origin in to_remove.drain(..) {
             assert!(self.cores.remove(&origin).is_some());
+            if origin == self.origin_hash() {
+                own_removed = true;
+            }
         }
 
         for (origin, patch) in patches.drain(..) {
             let core = self.get_or_default_core_mut(origin);
             core.core_map_mut().apply(patch);
         }
+
+        if own_removed {
+            let (origin, id, _) = self.transpositions().get(&self.origin_hash()).unwrap();
+            self.id.0 = origin;
+            self.id.1 = self.id.1.transpose(&id);
+        }
     }
 
     fn add_peer_if_req(&mut self, message: &NodeMessage<A>) {
-        let own_core = self.get_own_core();
-        if own_core.get_peer(message.uuid).is_none() {
-            self.split_id_for_peer(message.uuid, message.addr.clone());
+        debug!(
+            "Checking if peer requested addition, {:?}",
+            message.req_join
+        );
+        if let Some(origin) = message.req_join
+            && origin == self.origin_hash()
+        {
+            debug!("Peer requested!");
+            let own_core = self.get_own_core();
+            if own_core.get_peer(message.uuid).is_none() {
+                self.split_id_for_peer(message.uuid, message.addr.clone());
+            }
         }
     }
 
@@ -269,12 +297,13 @@ where
         }
 
         for origin_hash in unseen.iter() {
+            all_match = false;
             let core = self.get_core(origin_hash).unwrap();
-            let msg = core.heartbeat_message();
+            let msg = core.full_update_message();
             res.push(msg);
         }
 
-        res
+        if all_match { vec![] } else { res }
     }
 
     fn diff_transpositions(&self, message: &NodeMessage<A>) -> TranspositionMap {
@@ -293,8 +322,8 @@ where
         */
     }
 
-    fn find_better_origin(&self) -> Option<OriginHash> {
-        if self.cores.len() == 1 {
+    fn find_better_origin(&mut self) -> Option<OriginHash> {
+        if self.cores.len() == 1 || self.sent_join_req {
             return None;
         }
 
@@ -305,7 +334,7 @@ where
             .max_by_key(|x| x.unique_count())
             .unwrap();
 
-        match own_core.unique_count().cmp(&max_core.unique_count()) {
+        let res = match own_core.unique_count().cmp(&max_core.unique_count()) {
             Ordering::Equal => match own_core.origin_hash().cmp(&max_core.origin_hash()) {
                 Ordering::Equal => {
                     if own_core.membership_hash() >= max_core.membership_hash() {
@@ -319,7 +348,14 @@ where
             },
             Ordering::Less => Some(max_core.origin_hash()),
             Ordering::Greater => None,
+        };
+
+        // Super gross
+        if res.is_some() {
+            self.sent_join_req = true;
         }
+
+        res
     }
 
     pub fn is_own_origin(&self) -> bool {
@@ -402,6 +438,35 @@ where
     }
 }
 
+impl<A: std::fmt::Debug> std::fmt::Display for PollinationNode<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::result::Result<(), std::fmt::Error> {
+        let cores = self
+            .cores
+            .iter()
+            .map(|(origin, core)| format!("{origin:?} => {core}"))
+            .collect::<Vec<_>>();
+
+        let cores = cores.join(", ");
+        write!(
+            f,
+            r#"
+            OwnInfo={}
+            Id=({:?}, {})
+            cores={cores}
+            transpositions={}
+            reincarnation_count={}
+            sent_join_req={}
+            "#,
+            self.own_info,
+            &self.id.0,
+            &self.id.1,
+            &self.transpositions,
+            &self.reincarnation_count,
+            &self.sent_join_req
+        )
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct NodeMessage<A> {
     pub uuid: Uuid,
@@ -411,4 +476,62 @@ pub struct NodeMessage<A> {
     pub core_msgs: Vec<CoreMessage<A>>,
     pub req_join: Option<OriginHash>,
     pub transpositions: TranspositionMap,
+}
+
+impl<A: std::fmt::Debug> std::fmt::Display for NodeMessage<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::result::Result<(), std::fmt::Error> {
+        let msgs = self
+            .core_msgs
+            .iter()
+            .map(|msg| format!("{msg}"))
+            .collect::<Vec<_>>();
+
+        let msgs = msgs.join(", ");
+        write!(
+            f,
+            r#"
+            uuid={}
+            addr={:?},
+            origin_hash={:?},
+            core_msgs={msgs}
+            req_join={:?}
+            transpositions={}
+            "#,
+            &self.uuid, &self.addr, &self.origin_hash, &self.req_join, &self.transpositions,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use insta::assert_snapshot;
+    use tracing_test::traced_test;
+    use treeclocks::IdTree;
+    use uuid::uuid;
+
+    #[test]
+    #[traced_test]
+    fn basic_node_test_0() {
+        let mut n0 = PollinationNode::new(uuid!("6008eb2a-7387-41d6-976d-6c66904d19c6"), 0);
+        let mut n1 = PollinationNode::new(uuid!("eb06c0df-c501-4800-852e-a9f619cd8163"), 1);
+
+        assert_snapshot!(n0);
+        assert_snapshot!(n1);
+
+        n0.increment();
+        let msg = n0.heartbeat_message();
+        assert_snapshot!(n0);
+        assert_snapshot!(msg);
+        let msg = n1.handle_message(msg).unwrap();
+        assert_snapshot!(n1);
+        assert_snapshot!(msg);
+        let msg = n0.handle_message(msg).unwrap();
+        assert_snapshot!(n0);
+        assert_snapshot!(msg);
+        let msg = n1.handle_message(msg).unwrap();
+        assert_snapshot!(n1);
+        assert_snapshot!(msg);
+        assert!(n0.handle_message(msg).is_none());
+    }
 }

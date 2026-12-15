@@ -23,13 +23,12 @@ uuid = { version = "1.16.0", features = ["serde", "v4"] }
 
 [dev-dependencies]
 clap = { version = "4.5.35", features = ["derive"] }
-insta = "1.43.1"
 rand = "0.10.2"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter", "json"] }
+tracing-test = "0.2.6"
 serde_json = { version = "1.0.140" }
 serde_path_to_error = { version = "0.1.17" }
-
-[build-dependencies]
+insta = "1.49.0"
 
 [features]
 default=["serde"]

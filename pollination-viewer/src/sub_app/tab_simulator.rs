@@ -247,12 +247,14 @@ impl SimulatorApp {
                                                 //draw_core_info(ui, record.snapshot);
                                             });
                                             ui.collapsing("Msg In", |ui| {
-                                                draw_mail(ui, record.msg_in.as_ref());
+                                                draw_mail(ui, record.msg_in.as_ref(), offset);
                                             });
                                             ui.collapsing("Msgs Out", |ui| {
-                                                for (node_idx, msg) in &record.msgs_out {
+                                                for (idx, (node_idx, msg)) in
+                                                    record.msgs_out.iter().enumerate()
+                                                {
                                                     ui.label(format!("For {node_idx:?}"));
-                                                    draw_msg(ui, msg);
+                                                    draw_msg(ui, msg, idx + 100000);
                                                 }
                                             });
                                         },
@@ -464,7 +466,7 @@ fn draw_sim_node_info(ui: &mut Ui, node: &SimNode<SimulatedPollinationNode>) {
 
             ui.collapsing("Mailbox", |ui| {
                 for (idx, mail) in node.mailbox.iter().enumerate() {
-                    ui.collapsing(format!("Mail {idx}"), |ui| draw_mail(ui, Some(mail)));
+                    ui.collapsing(format!("Mail {idx}"), |ui| draw_mail(ui, Some(mail), idx));
                     //ui.label(format!("{} -> {:?}", mail.from.index(), mail.msg));
                 }
             });
@@ -515,7 +517,7 @@ fn draw_node_mapping(ui: &mut Ui, core_map: &ItcMap<NodeInfo<NodeIndex>>) {
     };
 }
 
-fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<NodeMessage<NodeIndex>>>) {
+fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<NodeMessage<NodeIndex>>>, idx: usize) {
     let Some(msg) = msg else {
         ui.label("None");
         return;
@@ -523,18 +525,20 @@ fn draw_mail(ui: &mut egui::Ui, msg: Option<&Mail<NodeMessage<NodeIndex>>>) {
 
     ui.label(format!("From: {:?}", msg.from));
     ui.label(format!("Delivery: {}", msg.delivery_time));
-    draw_msg(ui, &msg.msg);
+    draw_msg(ui, &msg.msg, idx);
 
     ui.collapsing("struct", |ui| {
         ui.label(format!("{:?} => {:?}", msg.from, msg.msg));
     });
 }
 
-fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>) {
+fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>, idx: usize) {
     ui.label(format!("Uuid: {}", msg.uuid));
     ui.label(format!("Addr: {:?}", msg.addr));
     ui.label(format!("Origin: {:?}", msg.origin_hash));
-    draw_transpositions(ui, &msg.transpositions);
+    ui.push_id(idx, |ui| {
+        draw_transpositions(ui, &msg.transpositions);
+    });
     for core_msg in msg.core_msgs.iter() {
         ui.collapsing(format!("Origin {:?}", core_msg.origin_hash), |ui| {
             draw_core_msg(ui, core_msg);
@@ -547,7 +551,7 @@ fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>) {
 }
 
 fn draw_transpositions(ui: &mut egui::Ui, transpositions: &TranspositionMap) {
-    ui.collapsing("Transpositions", |ui| {
+    ui.collapsing("", |ui| {
         for (origin, (to, id, lift)) in transpositions.iter() {
             ui.label(format!("{origin:?} => {to:?}, {id}, {lift}"));
         }
