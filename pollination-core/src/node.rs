@@ -172,7 +172,7 @@ where
 
     // TODO: efficiency
     fn maybe_create_transposition_if_leader(&mut self) -> Option<()> {
-        if !self.is_own_origin() || self.sent_join_req {
+        if !self.is_own_origin() {
             return None;
         }
 
@@ -308,7 +308,11 @@ where
 
     fn diff_transpositions(&self, message: &NodeMessage<A>) -> TranspositionMap {
         // TODO: Figure out this method properly
-        self.transpositions.clone()
+        if message.transpositions != self.transpositions {
+            self.transpositions.clone()
+        } else {
+            TranspositionMap::new()
+        }
 
         /*
         message
@@ -532,6 +536,10 @@ mod tests {
         let msg = n1.handle_message(msg).unwrap();
         assert_snapshot!(n1);
         assert_snapshot!(msg);
-        assert!(n0.handle_message(msg).is_none());
+        let msg = n0.handle_message(msg).unwrap();
+        assert_snapshot!(n0);
+        assert_snapshot!(msg);
+        assert!(n1.handle_message(msg).is_none());
+        assert_snapshot!(n1);
     }
 }
