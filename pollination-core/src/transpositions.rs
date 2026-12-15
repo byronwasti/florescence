@@ -60,7 +60,11 @@ impl TranspositionMap {
     }
     */
 
-    pub fn get(&self, origin: &OriginHash) -> Option<(OriginHash, IdTree, u64)> {
+    pub fn get_raw(&self, origin: &OriginHash) -> Option<(OriginHash, IdTree, u64)> {
+        Some(self.inner.get(&origin)?.clone())
+    }
+
+    pub fn get_follow(&self, origin: &OriginHash) -> Option<(OriginHash, IdTree, u64)> {
         let (mut origin_to, mut id, mut lift) = self.inner.get(&origin)?.clone();
 
         while let Some((origin_f, id_f, lift_f)) = self.inner.get(&origin_to) {

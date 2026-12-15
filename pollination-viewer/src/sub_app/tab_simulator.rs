@@ -244,7 +244,7 @@ impl SimulatorApp {
                                         ),
                                         |ui| {
                                             ui.collapsing("Pre Node State", |ui| {
-                                                //draw_core_info(ui, record.snapshot);
+                                                draw_node_info(ui, record.snapshot.inner());
                                             });
                                             ui.collapsing("Msg In", |ui| {
                                                 draw_mail(ui, record.msg_in.as_ref(), offset);

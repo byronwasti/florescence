@@ -231,7 +231,7 @@ where
         let mut to_remove = vec![];
         let mut patches = vec![];
         for (origin, core) in self.cores() {
-            if let Some(val) = self.transpositions().get(origin) {
+            if let Some(val) = self.transpositions().get_follow(origin) {
                 to_remove.push(*origin);
                 let Some(mut patch) = core.full_patch() else {
                     continue;
@@ -255,7 +255,10 @@ where
         }
 
         if own_removed {
-            let (origin, id, _) = self.transpositions().get(&self.origin_hash()).unwrap();
+            let (origin, id, _) = self
+                .transpositions()
+                .get_follow(&self.origin_hash())
+                .unwrap();
             self.id.0 = origin;
             self.id.1 = self.id.1.transpose(&id);
         }
@@ -310,7 +313,7 @@ where
         let mut out = TranspositionMap::new();
         for msg in message.core_msgs.iter() {
             let origin = msg.origin_hash;
-            if let Some(val) = self.transpositions.get(&origin) {
+            if let Some(val) = self.transpositions.get_raw(&origin) {
                 out.insert(origin, val);
             }
         }
