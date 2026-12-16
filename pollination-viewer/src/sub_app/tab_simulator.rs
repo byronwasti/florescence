@@ -251,14 +251,13 @@ impl SimulatorApp {
                                             });
                                             ui.collapsing("Msgs Out", |ui| {
                                                 // TODO: Figure out how to get these to work
-                                                /*
                                                 for (idx, (node_idx, msg)) in
                                                     record.msgs_out.iter().enumerate()
                                                 {
-                                                    ui.label(format!("For {node_idx:?}"));
-                                                    draw_msg(ui, msg, idx + 100000);
+                                                    ui.collapsing(format!("msg {idx} to {node_idx:?}"), |ui| {
+                                                        draw_msg(ui, msg, idx + 100000);
+                                                    });
                                                 }
-                                                */
                                             });
                                         },
                                     );
@@ -539,9 +538,7 @@ fn draw_msg(ui: &mut egui::Ui, msg: &NodeMessage<NodeIndex>, idx: usize) {
     ui.label(format!("Uuid: {}", msg.uuid));
     ui.label(format!("Addr: {:?}", msg.addr));
     ui.label(format!("Origin: {:?}", msg.origin_hash));
-    ui.push_id(idx, |ui| {
-        draw_transpositions(ui, &msg.transpositions);
-    });
+    draw_transpositions(ui, &msg.transpositions);
     for core_msg in msg.core_msgs.iter() {
         ui.collapsing(format!("Origin {:?}", core_msg.origin_hash), |ui| {
             draw_core_msg(ui, core_msg);

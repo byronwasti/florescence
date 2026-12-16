@@ -302,7 +302,7 @@ where
         for origin_hash in unseen.iter() {
             all_match = false;
             let core = self.get_core(origin_hash).unwrap();
-            let msg = core.full_update_message();
+            let msg = core.heartbeat_message();
             res.push(msg);
         }
 
@@ -371,6 +371,7 @@ where
         self.increment();
     }
 
+    /*
     fn merge_origin_into_self(
         &mut self,
         uuid: Uuid,
@@ -391,6 +392,7 @@ where
         info!("Adding peers");
         Some(self.get_own_core().update_message(peer_ts))
     }
+    */
 
     pub fn get_own_core_safe(&self) -> Option<&PollinationCore<A>> {
         self.cores.get(&self.origin_hash())
