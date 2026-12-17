@@ -68,6 +68,10 @@ impl TranspositionMap {
         let (mut origin_to, mut id, mut lift) = self.inner.get(&origin)?.clone();
 
         while let Some((origin_f, id_f, lift_f)) = self.inner.get(&origin_to) {
+            if origin_f == origin {
+                // TODO: This is actually resolvable; choose the highest origin in the loop
+                panic!("Loop detected in transpositions");
+            }
             origin_to = *origin_f;
             id = id.transpose(&id_f);
             lift += lift_f;

@@ -1,0 +1,11 @@
+---
+source: pollination-core/src/node.rs
+expression: n1
+---
+
+            OwnInfo={ 1::eb06c0df-c501-4800-852e-a9f619cd8163 timestamp=1 status=Healthy }
+            Id=(OriginHash(12511127284433872445), (1, 0))
+            cores=OriginHash(12511127284433872445) => { timestamp=(3, 0, 1), membership_hash=MembershipHash(6079405770311367060), map={(0, 1): { 0::6008eb2a-7387-41d6-976d-6c66904d19c6 timestamp=1 status=Healthy }, (1, 0): { 1::eb06c0df-c501-4800-852e-a9f619cd8163 timestamp=1 status=Healthy }}
+            transpositions=OriginHash(4830517112762767419) => (OriginHash(12511127284433872445), (0, 1), 2)
+            reincarnation_count=0
+            sent_join_req=false

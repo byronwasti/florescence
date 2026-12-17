@@ -517,26 +517,48 @@ mod tests {
         let mut n0 = PollinationNode::new(uuid!("6008eb2a-7387-41d6-976d-6c66904d19c6"), 0);
         let mut n1 = PollinationNode::new(uuid!("eb06c0df-c501-4800-852e-a9f619cd8163"), 1);
 
-        assert_snapshot!(n0);
-        assert_snapshot!(n1);
+        assert_snapshot!(n0); // 1
+        assert_snapshot!(n1); // 2
 
+        /* Initial Heartbeat to kick off the exchange */
         n0.increment();
         let msg = n0.heartbeat_message();
-        assert_snapshot!(n0);
-        assert_snapshot!(msg);
+        assert_snapshot!(n0);  // 3
+        assert_snapshot!(msg); // 4
+
+        /* Receives a new Origin, adds it to state and responds */
         let msg = n1.handle_message(msg).unwrap();
-        assert_snapshot!(n1);
-        assert_snapshot!(msg);
+        assert_snapshot!(n1);  // 5
+        assert_snapshot!(msg); // 6
+
+
+        /* Receives a new Origin, sends patch */
         let msg = n0.handle_message(msg).unwrap();
-        assert_snapshot!(n0);
-        assert_snapshot!(msg);
+        assert_snapshot!(n0);  // 7
+        assert_snapshot!(msg); // 8
+
+        /* Receives patch, sends patch */
         let msg = n1.handle_message(msg).unwrap();
-        assert_snapshot!(n1);
-        assert_snapshot!(msg);
+        assert_snapshot!(n1);  // 9
+        assert_snapshot!(msg); // 10
+
+        /* Requests to join */
         let msg = n0.handle_message(msg).unwrap();
-        assert_snapshot!(n0);
-        assert_snapshot!(msg);
+        assert_snapshot!(n0);  // 11
+        assert_snapshot!(msg); // 12
+
+        /* Req to join received; sends patch w/ join */
+        let msg = n1.handle_message(msg).unwrap();
+        assert_snapshot!(n1);  // 13
+        assert_snapshot!(msg); // 14
+
+        /* Creates transpositions; joins; sends transposition */
+        let msg = n0.handle_message(msg).unwrap();
+        assert_snapshot!(n0);  // 15
+        assert_snapshot!(msg); // 16
+
+        /* Fin. */
         assert!(n1.handle_message(msg).is_none());
-        assert_snapshot!(n1);
+        assert_snapshot!(n1);  // 17
     }
 }
